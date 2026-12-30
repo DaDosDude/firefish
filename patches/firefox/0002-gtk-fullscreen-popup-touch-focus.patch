@@ -19,7 +19,7 @@ index cd9101506ff45bc441e66aa1d7ab9f64ed65a7ef..af6f9dd6e115eda0fd78037df7e89fb0
      ]
      SOURCE_HEADERS += [
 diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
-index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..1283f2a18f9a2c810555254df106585e75679358 100644
+index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f526e32bee 100644
 --- a/widget/gtk/nsWindow.cpp
 +++ b/widget/gtk/nsWindow.cpp
 @@ -182,8 +182,7 @@ constexpr gint kEvents =
@@ -186,6 +186,21 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..1283f2a18f9a2c810555254df106585e
    GdkWindow* window = aWindow;
    if (!window) {
      return false;
+@@ -5438,6 +5511,14 @@ static bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX,
+   gint margin = 0;
+   if (nsWindow* w = nsWindow::FromGdkWindow(aWindow)) {
+     margin = w->GetInputRegionMarginInGdkCoords();
++    if (w->IsPopup() && GdkIsWaylandDisplay() &&
++        StaticPrefs::widget_wayland_redirect_touch_to_popup()) {
++      // GDK only knows the position relative to the parent popup when a nested
++      // popup is not placed by move-to-rect.
++      const auto pos = w->GetClientArea().TopLeft();
++      x = pos.x;
++      y = pos.y;
++    }
+   }
+ 
+   x += margin;
 diff --git a/widget/gtk/nsWindow.h b/widget/gtk/nsWindow.h
 index d669f9951be60121ae7ae2da1113bf815650e022..c3d5e3766197cbcfb0b6a904778583ab32347f86 100644
 --- a/widget/gtk/nsWindow.h
@@ -227,10 +242,10 @@ index d669f9951be60121ae7ae2da1113bf815650e022..c3d5e3766197cbcfb0b6a904778583ab
    float mAspectRatioSaved = 0.0f;
 diff --git a/widget/gtk/nsWindowWaylandWorkarounds.cpp b/widget/gtk/nsWindowWaylandWorkarounds.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f19223c1769278976c1c23e183ceb2c89c36750d
+index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c544d0f2a
 --- /dev/null
 +++ b/widget/gtk/nsWindowWaylandWorkarounds.cpp
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,182 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -313,10 +328,11 @@ index 0000000000000000000000000000000000000000..f19223c1769278976c1c23e183ceb2c8
 +    return true;
 +  }
 +
-+  gint originX = 0;
-+  gint originY = 0;
-+  // The position relative to the parent would miss the popup's own offset.
-+  gdk_window_get_origin(target, &originX, &originY);
++  // Not GDK's origin: for a popup opened from another popup and constrained by
++  // layout it is relative to that popup, not to the toplevel.
++  const DesktopIntPoint origin = popup->GetClientArea().TopLeft();
++  const gint originX = origin.x;
++  const gint originY = origin.y;
 +  LOG("RedirectTouchToPopup: root [%.1f, %.1f] origin [%d, %d]", aEvent->x_root,
 +      aEvent->y_root, originX, originY);
 +  GdkDevice* device = gdk_event_get_device((GdkEvent*)aEvent);
