@@ -2,7 +2,7 @@
 #include <dbus/dbus.h>
 #include <stdio.h>
 
-#define NAME "io.github.dadosdude.FirefoxSfosGpu"
+#define NAME "io.github.dadosdude.Firefish"
 
 int main(int argc, char** argv) {
   if (argc != 2) return 2;

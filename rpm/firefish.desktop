@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Firefish
+Exec=/usr/bin/firefish %U
+Comment=Web browser
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;application/xml;text/xml;x-scheme-handler/http;x-scheme-handler/https;
+Icon=firefish
+X-Nemo-Single-Instance=no
+X-Nemo-Application-Type=no-invoker
+
+[X-Sailjail]
+OrganizationName=io.github.dadosdude
+ApplicationName=firefish
+Permissions=Internet;Audio;Camera;Microphone;Location;UserDirs;RemovableMedia;MediaIndexing;Firefish

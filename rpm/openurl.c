@@ -5,10 +5,10 @@
  * exits after a few idle seconds. FFSFOS_OPENURL_NAMES (comma separated) and
  * FFSFOS_OPENURL_CMD override the names and the command, for testing.
  *
- * It also serves io.github.dadosdude.FirefoxSfosGpu.Raise (system D-Bus service file, `--raise` mode: owns only
+ * It also serves io.github.dadosdude.Firefish.Raise (system D-Bus service file, `--raise` mode: owns only
  * that name), which the sandboxed Firefox launcher calls on every start: a second launch hands its URL
  * to the running Firefox and exits, so the existing window must be raised by the setgid
- * firefox-sfos-gpu-raise (FFSFOS_RAISE_CMD overrides it, for testing).
+ * firefish-raise (FFSFOS_RAISE_CMD overrides it, for testing).
  *
  * OpenFile(s) on the same name opens a downloaded file in the app for its type (called by openfile.c).
  */
@@ -25,7 +25,7 @@
 
 #define IFACE "org.sailfishos.browser.ui"
 #define IDLE_S 5
-#define RAISE_NAME "io.github.dadosdude.FirefoxSfosGpu"
+#define RAISE_NAME "io.github.dadosdude.Firefish"
 
 static time_t last;
 
@@ -37,8 +37,8 @@ static void launch(char** urls, int n) {
   args[i++] = (char*)cmd;
   if (!getenv("FFSFOS_OPENURL_CMD")) {
     args[i++] = "--type=generic";
-    args[i++] = "--id=firefox-sfos-gpu";
-    args[i++] = "/usr/bin/firefox-sfos-gpu";
+    args[i++] = "--id=firefish";
+    args[i++] = "/usr/bin/firefish";
   }
   for (int k = 0; k < n; k++) args[i++] = urls[k];
   args[i] = NULL;
@@ -51,7 +51,7 @@ static void launch(char** urls, int n) {
 
 static void raise_window(void) {
   const char* cmd = getenv("FFSFOS_RAISE_CMD");
-  if (!cmd) cmd = "/usr/libexec/firefox-sfos-gpu-raise";
+  if (!cmd) cmd = "/usr/libexec/firefish-raise";
   if (fork() == 0) {
     execl(cmd, cmd, (char*)NULL);
     _exit(127);

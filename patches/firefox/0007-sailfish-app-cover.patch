@@ -419,7 +419,7 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +}
 diff --git a/widget/gtk/SailfishCover.cpp b/widget/gtk/SailfishCover.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c3229ec1dce75fa92cacaa558bff9f7c0f06fe1
+index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa294359121806b92
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.cpp
 @@ -0,0 +1,578 @@
@@ -849,7 +849,7 @@ index 0000000000000000000000000000000000000000..8c3229ec1dce75fa92cacaa558bff9f7
 +// Lipstick calls the object named in the main window's _APP_COVER_ACTION
 +// property, as Silica's CoverAction does.
 +void SailfishCover::OwnActionName() {
-+  mActionName.AssignLiteral("org.sailfishos.coveraction.io.github.dadosdude.firefox_sfos_gpu.pid");
++  mActionName.AssignLiteral("org.sailfishos.coveraction.io.github.dadosdude.firefish.pid");
 +  mActionName.AppendInt(int32_t(getpid()));
 +  mActionName.AppendLiteral(".id");
 +  mActionName.AppendInt(int32_t(mMainWinId));

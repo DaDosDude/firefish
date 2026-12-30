@@ -7,8 +7,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define D "/opt/firefox-sfos-gpu"
-#define APPDIR "io.github.dadosdude/firefox-sfos-gpu"
+#define D "/opt/firefish"
+#define APPDIR "io.github.dadosdude/firefish"
 
 static void mkdirs(const char* path) {
   char p[512];
@@ -35,8 +35,8 @@ static void raise_existing_window(void) {
     return;
   }
   dbus_connection_set_exit_on_disconnect(c, 0);
-  DBusMessage* m = dbus_message_new_method_call("io.github.dadosdude.FirefoxSfosGpu", "/",
-                                                "io.github.dadosdude.FirefoxSfosGpu", "Raise");
+  DBusMessage* m = dbus_message_new_method_call("io.github.dadosdude.Firefish", "/",
+                                                "io.github.dadosdude.Firefish", "Raise");
   /* Wait for the reply: the helper is D-Bus activated and a closing connection may drop the call. */
   DBusMessage* r = m ? dbus_connection_send_with_reply_and_block(c, m, 2000, &err) : NULL;
   if (!r) fprintf(stderr, "raise: %s\n", dbus_error_is_set(&err) ? err.message : "failed");
@@ -57,8 +57,8 @@ int main(int argc, char** argv) {
   }
   setenv("LD_LIBRARY_PATH", D "/sfoslib:" D, 1);
   setenv("WAYLAND_DISPLAY", "/run/display/wayland-0", 0);
-  /* Matches the dbus-user.own rule in FirefoxSfosGpu.permission. */
-  setenv("MOZ_DBUS_APP_NAME", "firefox_sfos_gpu", 1);
+  /* Matches the dbus-user.own rule in Firefish.permission. */
+  setenv("MOZ_DBUS_APP_NAME", "firefish", 1);
   setenv("GDK_BACKEND", "wayland", 1);
   /* libhybris must use its Wayland window system, or eglCreateWindowSurface asserts. */
   setenv("EGL_PLATFORM", "wayland", 1);
@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
   mkdirs(profile);
   mkdirs(cachedir);
   {
-    snprintf(buf, sizeof buf, "%s/firefox-sfos-gpu.log", cachedir);
+    snprintf(buf, sizeof buf, "%s/firefish.log", cachedir);
     /* Append: a second launch (which hands over to the running Firefox) must not truncate its log. */
     int fd = open(buf, O_WRONLY | O_CREAT | O_APPEND, 0600);
     struct stat ls;
@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
   int n = 0;
   args[n++] = D "/firefox";
   args[n++] = "--name";
-  args[n++] = "firefox-sfos-gpu";
+  args[n++] = "firefish";
   args[n++] = "--profile";
   args[n++] = profile;
   if (purge) args[n++] = "-purgecaches";

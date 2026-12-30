@@ -1,0 +1,12 @@
+# Firejail rules for Firefish (bundled in /opt/firefish). Profile, cache and log live in the
+# io.github.dadosdude/firefish directories that sailjail creates and whitelists by itself.
+whitelist /opt/firefish
+noblacklist /opt/firefish
+whitelist ${HOME}/Downloads
+ignore seccomp
+seccomp !chroot
+# Firefox's own single-instance remote (org.mozilla.<dbus app name>.<profile>) on the filtered session bus
+dbus-user.own org.mozilla.firefish.*
+dbus-user.talk org.mozilla.firefish.*
+# Window raise service (rpm/openurl.c), called by the launcher so a second launch brings the running window to the front
+dbus-user.talk io.github.dadosdude.Firefish

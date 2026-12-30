@@ -46,6 +46,8 @@
 0006-fenix-style-ui.patch browser/extensions/newtab/*
 0006-fenix-style-ui.patch browser/locales/en-US/browser/allTabsMenu.ftl
 0006-fenix-style-ui.patch browser/locales/en-US/browser/appmenu.ftl
+0006-fenix-style-ui.patch browser/locales/en-US/browser/aboutDialog.ftl
+0006-fenix-style-ui.patch browser/base/content/aboutDialog.*
 0006-fenix-style-ui.patch browser/themes/shared/*
 0006-fenix-style-ui.patch gfx/layers/apz/*
 0006-fenix-style-ui.patch layout/xul/*
