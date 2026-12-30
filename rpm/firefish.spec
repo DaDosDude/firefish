@@ -34,6 +34,27 @@ for n in 86 108 128 172 256; do
   install -D -m 644 %{_sourcedir}/icons/$n.png %{buildroot}%{_datadir}/icons/hicolor/${n}x${n}/apps/%{name}.png
 done
 
+%pre
+# Update: ask a running Firefish to quit, which saves its tabs. Parts of it are loaded while it runs, and must not
+# come from another version.
+if [ "$1" -gt 1 ]; then
+  running() {
+    for p in /proc/[0-9]*; do
+      [ "$(readlink $p/exe 2>/dev/null)" = /opt/%{name}/firefox ] || continue
+      tr '\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^/opt/%{name}/firefox --name ' && echo ${p#/proc/}
+    done
+  }
+  pids=$(running)
+  if [ -n "$pids" ]; then
+    kill -TERM $pids 2>/dev/null || :
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      [ -z "$(running)" ] && break
+      sleep 1
+    done
+  fi
+fi
+exit 0
+
 %post
 dconf update >/dev/null 2>&1 || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :

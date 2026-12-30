@@ -877,6 +877,12 @@ static gboolean maliit_filter_keypress(GtkIMContext *ctx, GdkEventKey *event) {
 static void maliit_focus_in(GtkIMContext *ctx) {
   MaliitIMContext *self = MALIIT_IM_CONTEXT(ctx);
   dbg("focus_in %p", (void *)self);
+  if (self->focused && C.focus == self && C.conn && C.active) {
+    /* A tap in the field that already has focus: only bring the keyboard back if it was closed. */
+    cancel_hide();
+    server_show(self);
+    return;
+  }
   self->focused = TRUE;
   C.focus = self;
   cancel_hide();

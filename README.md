@@ -51,6 +51,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 
 - Sailfish OS has no setting for the default browser. To open links from other apps in Firefish, run
   `firefish-set-default` in the terminal and restart the phone (`firefish-set-default --undo` to go back).
+- An update closes Firefish if it is open. Your tabs are back when you open it again.
 - Installing Firefish switches on rotation for all Linux apps. Sailfish OS has that setting but doesn't show it.
 - Black window or a crash at the start: add `user_pref("gfx.webrender.software", true);` to `user.js` in the `profile`
   folder (see Privacy) to switch the GPU off, and please report it.

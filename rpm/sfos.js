@@ -71,3 +71,6 @@ pref("browser.aboutwelcome.enabled", false);
 
 // Ad blocking lists make /etc/hosts huge, and the C library reads it for every host.
 pref("network.dns.index-large-hosts-file", true);
+
+// No spell checking in text fields, as on Android: the keyboard does that.
+pref("layout.spellcheckDefault", 0);

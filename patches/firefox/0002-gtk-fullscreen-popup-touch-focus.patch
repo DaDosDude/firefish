@@ -10,6 +10,25 @@ index caf62b90e5ef4493da4e3475678418d129c1de25..bbc034fe48a0d0b420e9b660cb325db6
  
  using namespace mozilla;
  using namespace mozilla::widget;
+diff --git a/widget/gtk/IMContextWrapper.cpp b/widget/gtk/IMContextWrapper.cpp
+index 59fb04890d8cb335dc340c0d81b66e43b85aefed..cfdab0800409923f5eb84a877a2c208f78c813d2 100644
+--- a/widget/gtk/IMContextWrapper.cpp
++++ b/widget/gtk/IMContextWrapper.cpp
+@@ -1534,6 +1534,14 @@ void IMContextWrapper::SetInputContext(nsWindow* aCaller,
+   mSetInputPurposeAndInputHints = false;
+ 
+   if (!changingEnabledState || !mInputContext.mIMEState.IsEditable()) {
++    // The user tapped the editor that already has focus: an on-screen keyboard
++    // that was closed must come back.  GTK 3 has no call for that, so tell the
++    // IM module about the focus again.
++    if (mInputContext.mIMEState.IsEditable() &&
++        mIMEFocusState == IMEFocusState::Focused &&
++        aAction->UserMightRequestOpenVKB()) {
++      gtk_im_context_focus_in(GetCurrentContext());
++    }
+     return;
+   }
+ 
 diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
 index 375d8f97d6297a2ec537a8c06dbd17024d658739..6447faeebdd90c5fb666f294f59117354342ae16 100644
 --- a/widget/gtk/moz.build
@@ -30,6 +49,46 @@ index 375d8f97d6297a2ec537a8c06dbd17024d658739..6447faeebdd90c5fb666f294f5911735
          "WaylandVsyncSource.cpp",  # conflicts with X11 headers
      ]
      SOURCE_HEADERS += [
+diff --git a/widget/gtk/nsAppShell.cpp b/widget/gtk/nsAppShell.cpp
+index 7fa64bcc87ae4cbb8a574814a553bb56a5585055..e9c4bb98b370814d7a559616433feddcd946bbab 100644
+--- a/widget/gtk/nsAppShell.cpp
++++ b/widget/gtk/nsAppShell.cpp
+@@ -21,6 +21,8 @@
+ #include "mozilla/StaticPrefs_widget.h"
+ #include "mozilla/WidgetUtils.h"
+ #include "nsAppShell.h"
++#include "mozilla/Components.h"
++#include "nsIAppStartup.h"
+ #include "nsBaseAppShell.h"
+ #include "nsCRT.h"
+ #include "nsIObserverService.h"
+@@ -165,9 +167,15 @@ gboolean nsAppShell::EventProcessorCallback(GIOChannel* source,
+     case NOTIFY_TOKEN:
+       self->NativeEventCallback();
+       break;
+-    case QUIT_TOKEN:
+-      self->Exit();
++    case QUIT_TOKEN: {
++      // Quit like the menu does, so that the session is saved.
++      nsCOMPtr<nsIAppStartup> appStartup = components::AppStartup::Service();
++      if (!appStartup ||
++          NS_FAILED(appStartup->Quit(nsIAppStartup::eForceQuit, 0))) {
++        self->Exit();
++      }
+       break;
++    }
+     default:
+       NS_ASSERTION(false, "wrong token");
+       break;
+@@ -567,6 +575,8 @@ nsresult nsAppShell::Init() {
+   g_source_unref(source);
+ 
+   sAppShell = this;
++  // The call in XRE_mainStartup() comes before there is an app shell.
++  InstallTermSignalHandler();
+ 
+   return nsBaseAppShell::Init();
+ failed:
 diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
 index 5cc1786a21781a228603cd30e79a31757b45c10a..df45dd7c1c826988987ddf756b9c09d97ec2e448 100644
 --- a/widget/gtk/nsWindow.cpp
