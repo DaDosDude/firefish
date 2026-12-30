@@ -30,7 +30,9 @@ mkdir -p %{buildroot}%{_sysconfdir}/dconf/db/nemo.d
 install -m 644 90-firefox-sfos-gpu-rotation.txt %{buildroot}%{_sysconfdir}/dconf/db/nemo.d/
 install -m 644 FirefoxSfosGpu.permission %{buildroot}%{_sysconfdir}/sailjail/permissions/FirefoxSfosGpu.permission
 install -m 644 %{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
-install -m 644 %{name}.png %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/%{name}.png
+for n in 86 108 128 172 256; do
+  install -D -m 644 %{_sourcedir}/icons/$n.png %{buildroot}%{_datadir}/icons/hicolor/${n}x${n}/apps/%{name}.png
+done
 
 %post
 dconf update >/dev/null 2>&1 || :
@@ -51,4 +53,4 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_sysconfdir}/dconf/db/nemo.d/90-firefox-sfos-gpu-rotation.txt
 %{_sysconfdir}/sailjail/permissions/FirefoxSfosGpu.permission
 %{_datadir}/applications/%{name}.desktop
-%{_datadir}/icons/hicolor/128x128/apps/%{name}.png
+%{_datadir}/icons/hicolor/*/apps/%{name}.png
