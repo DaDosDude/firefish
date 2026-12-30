@@ -573,10 +573,10 @@ index 66ccc4330756aca8f7ce2066f6547d9947a70bc2..0f11075ee8467c847b7dbcb77dd3cfe7
              return;
            }
 diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
-index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..3b9025e95e6290b35d59148ea83ba389586ab49a 100644
+index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..cd424d1bd1ce5d649bff1935e8c1ef90a68ff4db 100644
 --- a/browser/base/content/browser-init.js
 +++ b/browser/base/content/browser-init.js
-@@ -778,6 +778,15 @@ var gBrowserInit = {
+@@ -778,6 +778,18 @@ var gBrowserInit = {
  
      Referrals.maybeLockPref();
  
@@ -589,10 +589,13 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..3b9025e95e6290b35d59148ea83ba389
 +    ChromeUtils.importESModule(
 +      "moz-src:///browser/components/customizableui/PhoneAutohide.sys.mjs"
 +    ).PhoneAutohide.init(window);
++    ChromeUtils.importESModule(
++      "moz-src:///browser/components/customizableui/PhoneTabs.sys.mjs"
++    ).PhoneTabs.init(window);
      this.delayedStartupFinished = true;
      _resolveDelayedStartup();
      Services.obs.notifyObservers(window, "browser-delayed-startup-finished");
-@@ -1092,6 +1101,16 @@ var gBrowserInit = {
+@@ -1092,6 +1104,16 @@ var gBrowserInit = {
    },
  
    onUnload() {
@@ -609,6 +612,23 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..3b9025e95e6290b35d59148ea83ba389
      BrowserUtils.callModulesFromCategory(
        { categoryName: "browser-window-unload-begin", jsGlobal: globalThis },
        window
+diff --git a/browser/base/content/browser-places.js b/browser/base/content/browser-places.js
+index 56a05f81b92d0085d178d712989302a1c1897ed1..67505da38b617f6ed19b0d4697fcf7c9ffb615c5 100644
+--- a/browser/base/content/browser-places.js
++++ b/browser/base/content/browser-places.js
+@@ -426,6 +426,12 @@ var PlacesCommandHook = {
+    * Adds a bookmark to the page loaded in the current browser.
+    */
+   async bookmarkPage() {
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      await ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneBookmark.sys.mjs"
++      ).PhoneBookmark.bookmarkPage(window);
++      return;
++    }
+     let browser = gBrowser.selectedBrowser;
+     let url = URL.fromURI(Services.io.createExposableURI(browser.currentURI));
+     let info = await PlacesUtils.bookmarks.fetch({ url });
 diff --git a/browser/base/content/nsContextMenu.sys.mjs b/browser/base/content/nsContextMenu.sys.mjs
 index 78158d0e07d04827f0f2e843367fb4c92633cf85..52eab63097bffea75ead55469940b9772553ba1f 100644
 --- a/browser/base/content/nsContextMenu.sys.mjs
@@ -624,6 +644,39 @@ index 78158d0e07d04827f0f2e843367fb4c92633cf85..52eab63097bffea75ead55469940b977
  
      this.window.openLinkIn(
        this.linkURL,
+diff --git a/browser/branding/unofficial/locales/en-US/brand.ftl b/browser/branding/unofficial/locales/en-US/brand.ftl
+index 5eaea9a7c4e874640464aff1c123ae3058d98302..a0abff654b84e667960580dda9893e09ac0894e8 100644
+--- a/browser/branding/unofficial/locales/en-US/brand.ftl
++++ b/browser/branding/unofficial/locales/en-US/brand.ftl
+@@ -16,10 +16,10 @@
+ ## For further details, consult:
+ ## https://mozilla-l10n.github.io/styleguides/mozilla_general/#brands-copyright-and-trademark
+ 
+--brand-shorter-name = Nightly
+--brand-short-name = Nightly
+--brand-shortcut-name = Nightly
+--brand-full-name = Nightly
++-brand-shorter-name = Firefish
++-brand-short-name = Firefish
++-brand-shortcut-name = Firefish
++-brand-full-name = Firefish
+ # This brand name can be used in messages where the product name needs to
+ # remain unchanged across different versions (Nightly, Beta, etc.).
+ -brand-product-name = Firefox
+diff --git a/browser/branding/unofficial/locales/en-US/brand.properties b/browser/branding/unofficial/locales/en-US/brand.properties
+index 346c3bdb509bf70237d4a1a4a6cd613f33fbf830..bb7e4c1c487984cd04322895f1e73024acf806bc 100644
+--- a/browser/branding/unofficial/locales/en-US/brand.properties
++++ b/browser/branding/unofficial/locales/en-US/brand.properties
+@@ -2,6 +2,6 @@
+ # License, v. 2.0. If a copy of the MPL was not distributed with this
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+-brandShorterName=Nightly
+-brandShortName=Nightly
+-brandFullName=Nightly
++brandShorterName=Firefish
++brandShortName=Firefish
++brandFullName=Firefish
 diff --git a/browser/components/BrowserContentHandler.sys.mjs b/browser/components/BrowserContentHandler.sys.mjs
 index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6ed92e754 100644
 --- a/browser/components/BrowserContentHandler.sys.mjs
@@ -1065,6 +1118,981 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +    this._controllers.get(win)?.onScroll(browser, direction);
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneBookmark.sys.mjs b/browser/components/customizableui/PhoneBookmark.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..818c04f08b70266ae47abe812eeea1fb7215286d
+--- /dev/null
++++ b/browser/components/customizableui/PhoneBookmark.sys.mjs
+@@ -0,0 +1,277 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Bookmarking in the phone layout, like Firefox for Android: the page is saved
++ * right away, with a message that leads to a screen to edit the bookmark.
++ */
++
++import {
++  createElement,
++  createIcon,
++  showToast,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
++});
++
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const EDITOR_ID = "phone-bookmark";
++const CLOSE_MS = 150;
++
++async function folderTitle(guid) {
++  let info = await lazy.PlacesUtils.bookmarks.fetch(guid);
++  return info ? lazy.PlacesUtils.bookmarks.getLocalizedTitle(info) : "";
++}
++
++class Editor {
++  constructor(win, bookmark, folder) {
++    this.win = win;
++    this.doc = win.document;
++    this.bookmark = bookmark;
++    this.parentGuid = bookmark.parentGuid;
++    let { doc } = this;
++
++    this.root = createElement(doc, "div", "phone-overlay phone-screen");
++    this.root.id = EDITOR_ID;
++    this.root.setAttribute("role", "dialog");
++    this.root.setAttribute("aria-label", "Edit bookmark");
++    this.root.tabIndex = -1;
++
++    this.name = this.field("Name", bookmark.title);
++    this.address = this.field("Address", bookmark.url.href);
++    this.address.inputMode = "url";
++    this.folderName = createElement(doc, "span", "phone-row-label", folder);
++    let folderButton = createElement(
++      doc,
++      "button",
++      "phone-screen-folder",
++      createIcon(doc, GLOBAL_ICONS + "folder.svg"),
++      this.folderName
++    );
++    folderButton.id = "phone-bookmark-folder";
++    folderButton.addEventListener("click", () =>
++      this.toggleFolders().catch(console.error)
++    );
++    this.folders = createElement(doc, "div", "phone-screen-folders");
++    this.folders.hidden = true;
++
++    let icon = createIcon(
++      doc,
++      `page-icon:${bookmark.url.href}`,
++      "phone-screen-favicon"
++    );
++    this.root.append(
++      createElement(
++        doc,
++        "div",
++        "phone-screen-header",
++        this.iconButton(
++          "phone-bookmark-back",
++          BROWSER_ICONS + "back.svg",
++          "Back",
++          () => this.save()
++        ),
++        createElement(doc, "span", "phone-screen-title", "Edit bookmark"),
++        this.iconButton(
++          "phone-bookmark-delete",
++          GLOBAL_ICONS + "delete.svg",
++          "Delete bookmark",
++          () => this.remove()
++        )
++      ),
++      createElement(
++        doc,
++        "div",
++        "phone-screen-body",
++        createElement(
++          doc,
++          "div",
++          "phone-screen-fields",
++          icon,
++          createElement(doc, "div", "", this.name, this.address)
++        ),
++        createElement(doc, "div", "phone-screen-label", "Save in"),
++        folderButton,
++        this.folders
++      )
++    );
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape" || event.key == "Enter") {
++        if (event.key == "Enter" && event.target.localName == "button") {
++          return;
++        }
++        event.preventDefault();
++        event.stopPropagation();
++        this.save();
++      }
++    });
++    doc.getElementById(EDITOR_ID)?.remove();
++    doc.body.append(this.root);
++    this.root.focus();
++    this.root.toggleAttribute("open", true);
++  }
++
++  field(label, value) {
++    let input = createElement(this.doc, "input", "");
++    input.type = "text";
++    input.value = value;
++    input.setAttribute("aria-label", label);
++    return input;
++  }
++
++  iconButton(id, icon, label, action) {
++    let button = createElement(this.doc, "button", "", createIcon(this.doc, icon));
++    button.id = id;
++    button.setAttribute("aria-label", label);
++    button.addEventListener("click", () =>
++      Promise.resolve(action()).catch(console.error)
++    );
++    return button;
++  }
++
++  async toggleFolders() {
++    if (!this.folders.hidden) {
++      this.folders.hidden = true;
++      return;
++    }
++    let { bookmarks } = lazy.PlacesUtils;
++    let rows = [];
++    let add = (node, depth) => {
++      let title = bookmarks.getLocalizedTitle(node);
++      let row = createElement(
++        this.doc,
++        "button",
++        "phone-screen-folder",
++        createIcon(this.doc, GLOBAL_ICONS + "folder.svg"),
++        createElement(this.doc, "span", "phone-row-label", title)
++      );
++      row.style.paddingInlineStart = `${16 + depth * 20}px`;
++      row.toggleAttribute("selected", node.guid == this.parentGuid);
++      row.addEventListener("click", () => {
++        this.parentGuid = node.guid;
++        this.folderName.textContent = title;
++        this.folders.hidden = true;
++      });
++      rows.push(row);
++      for (let child of node.children ?? []) {
++        if (child.typeCode == bookmarks.TYPE_FOLDER) {
++          add(child, depth + 1);
++        }
++      }
++    };
++    for (let guid of [
++      bookmarks.mobileGuid,
++      bookmarks.menuGuid,
++      bookmarks.toolbarGuid,
++      bookmarks.unfiledGuid,
++    ]) {
++      let tree = await lazy.PlacesUtils.promiseBookmarksTree(guid);
++      if (tree) {
++        add(tree, 0);
++      }
++    }
++    this.folders.replaceChildren(...rows);
++    this.folders.hidden = false;
++  }
++
++  async save() {
++    let { bookmark } = this;
++    let url = URL.parse(this.address.value.trim());
++    if (!url) {
++      showToast(this.win, "This address is not valid");
++      this.address.focus();
++      return;
++    }
++    let changes = {};
++    let title = this.name.value.trim();
++    if (title != bookmark.title) {
++      changes.title = title;
++    }
++    if (url.href != bookmark.url.href) {
++      changes.url = url;
++    }
++    if (this.parentGuid != bookmark.parentGuid) {
++      changes.parentGuid = this.parentGuid;
++      changes.index = lazy.PlacesUtils.bookmarks.DEFAULT_INDEX;
++    }
++    this.close();
++    if (Object.keys(changes).length) {
++      try {
++        await lazy.PlacesUtils.bookmarks.update({
++          guid: bookmark.guid,
++          ...changes,
++        });
++        showToast(this.win, "Bookmark saved");
++      } catch (ex) {
++        console.error(ex);
++        showToast(this.win, "The bookmark could not be saved");
++      }
++    }
++  }
++
++  async remove() {
++    let { bookmark, win } = this;
++    this.close();
++    await lazy.PlacesUtils.bookmarks.remove(bookmark.guid);
++    showToast(win, "Bookmark deleted", {
++      label: "Undo",
++      action: () =>
++        lazy.PlacesUtils.bookmarks.insert({
++          url: bookmark.url,
++          title: bookmark.title,
++          parentGuid: bookmark.parentGuid,
++          index: bookmark.index,
++        }),
++    });
++  }
++
++  close() {
++    if (this.root.contains(this.doc.activeElement)) {
++      this.win.gBrowser.selectedBrowser.focus();
++    }
++    this.root.id = "";
++    this.root.removeAttribute("open");
++    this.win.setTimeout(() => this.root.remove(), CLOSE_MS);
++  }
++}
++
++export const PhoneBookmark = {
++  /**
++   * Bookmarks the page of the selected tab, or edits its bookmark.
++   *
++   * @param {Window} win
++   */
++  async bookmarkPage(win) {
++    let { bookmarks } = lazy.PlacesUtils;
++    let browser = win.gBrowser.selectedBrowser;
++    let url = Services.io.createExposableURI(browser.currentURI).spec;
++    let bookmark = await bookmarks.fetch({ url });
++    if (bookmark) {
++      await this.edit(win, bookmark.guid);
++      return;
++    }
++    // The folder that Firefox for Android calls "Bookmarks".
++    bookmark = await bookmarks.insert({
++      url,
++      title: browser.contentTitle || url,
++      parentGuid: bookmarks.mobileGuid,
++    });
++    showToast(win, `Saved in “${await folderTitle(bookmark.parentGuid)}”`, {
++      label: "Edit",
++      action: () => this.edit(win, bookmark.guid),
++    });
++  },
++
++  async edit(win, guid) {
++    let bookmark = await lazy.PlacesUtils.bookmarks.fetch(guid);
++    if (bookmark) {
++      new Editor(win, bookmark, await folderTitle(bookmark.parentGuid));
++    }
++  },
++};
+diff --git a/browser/components/customizableui/PhoneMenu.sys.mjs b/browser/components/customizableui/PhoneMenu.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..687683b4c415524b167ca2b4b0b0a4af4f06ed0e
+--- /dev/null
++++ b/browser/components/customizableui/PhoneMenu.sys.mjs
+@@ -0,0 +1,686 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * The main menu of the phone layout: a sheet at the bottom of the window laid
++ * out like the menu of Firefox for Android. It is part of the window's document
++ * instead of a popup, so that touches scroll it like a page.
++ */
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  AboutNewTab: "resource:///modules/AboutNewTab.sys.mjs",
++  Downloads: "resource://gre/modules/Downloads.sys.mjs",
++  LoginHelper: "resource://gre/modules/LoginHelper.sys.mjs",
++  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
++  UIState: "resource://services-sync/UIState.sys.mjs",
++});
++
++const MENU_ID = "phone-menu";
++const HTML_NS = "http://www.w3.org/1999/xhtml";
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const TOAST_ID = "phone-toast";
++const TOAST_MS = 3000;
++const TOAST_BUTTON_MS = 6000;
++const CLOSE_MS = 180;
++// Dragging the sheet down this far (CSS px) closes it.
++const DRAG_CLOSE = 90;
++const DRAG_SLOP = 8;
++
++/**
++ * Creates an HTML element in a browser window.
++ *
++ * @param {Document} doc
++ * @param {string} tag
++ * @param {string} className
++ * @param {...(Node|string)} children
++ * @returns {Element}
++ */
++export function createElement(doc, tag, className, ...children) {
++  let el = doc.createElementNS(HTML_NS, tag);
++  if (className) {
++    el.className = className;
++  }
++  el.append(...children);
++  return el;
++}
++
++/**
++ * @param {Document} doc
++ * @param {string} src
++ * @param {string} [className]
++ * @returns {Element} A decorative image.
++ */
++export function createIcon(doc, src, className = "phone-icon") {
++  let img = createElement(doc, "img", className);
++  img.alt = "";
++  img.src = src;
++  return img;
++}
++
++/**
++ * Shows a short message at the bottom of the window.
++ *
++ * @param {Window} win
++ * @param {string} message
++ * @param {object} [button] A button next to the message.
++ * @param {string} button.label
++ * @param {Function} button.action
++ */
++export function showToast(win, message, button) {
++  win.document.getElementById(TOAST_ID)?.remove();
++  let toast = createElement(
++    win.document,
++    "div",
++    "",
++    createElement(win.document, "span", "", message)
++  );
++  toast.id = TOAST_ID;
++  toast.setAttribute("role", "status");
++  if (button) {
++    let el = createElement(win.document, "button", "", button.label);
++    el.addEventListener("click", () => {
++      toast.remove();
++      Promise.resolve(button.action()).catch(console.error);
++    });
++    toast.append(el);
++  }
++  win.document.body.append(toast);
++  win.setTimeout(() => toast.remove(), button ? TOAST_BUTTON_MS : TOAST_MS);
++}
++
++class Menu {
++  constructor(win) {
++    this.win = win;
++    this.doc = win.document;
++    this.browser = win.gBrowser.selectedBrowser;
++
++    this.root = createElement(this.doc, "div", "phone-overlay");
++    this.root.id = MENU_ID;
++    this.sheet = createElement(this.doc, "div", "phone-sheet");
++    this.sheet.setAttribute("role", "dialog");
++    this.sheet.setAttribute("aria-label", "Menu");
++    this.sheet.tabIndex = -1;
++    this.sheet.append(
++      createElement(
++        this.doc,
++        "div",
++        "phone-sheet-header",
++        createElement(this.doc, "div", "phone-sheet-handle"),
++        this.navigationRow()
++      ),
++      this.pageGroup(),
++      this.libraryRow(),
++      this.accountGroup()
++    );
++    this.root.append(this.sheet);
++
++    this.root.addEventListener("click", event => {
++      if (event.target == this.root) {
++        this.close();
++      }
++    });
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        this.close();
++      }
++    });
++    for (let type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
++      this.sheet.addEventListener(type, this, { passive: false });
++    }
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this);
++
++    this.doc.body.append(this.root);
++    this.sheet.focus({ preventScroll: true });
++    // Start the transition from the closed position.
++    this.root.getBoundingClientRect();
++    this.root.toggleAttribute("open", true);
++  }
++
++  /**
++   * Closes the sheet.
++   *
++   * @param {Function} [then] Runs right after the menu stopped taking input.
++   */
++  close(then) {
++    if (this.closed) {
++      return;
++    }
++    this.closed = true;
++    this.win.gBrowser.tabContainer.removeEventListener("TabSelect", this);
++    this.sheet.style.transform = "";
++    this.root.removeAttribute("open");
++    if (this.root.contains(this.doc.activeElement)) {
++      this.win.gBrowser.selectedBrowser.focus();
++    }
++    this.root.id = "";
++    this.win.setTimeout(() => this.root.remove(), CLOSE_MS);
++    if (then) {
++      try {
++        Promise.resolve(then()).catch(console.error);
++      } catch (ex) {
++        console.error(ex);
++      }
++    }
++  }
++
++  handleEvent(event) {
++    if (event.type == "TabSelect") {
++      this.close();
++      return;
++    }
++    let touch = event.touches[0];
++    switch (event.type) {
++      case "touchstart":
++        this.drag =
++          event.touches.length == 1 &&
++          (this.sheet.scrollTop <= 0 ||
++            event.target.closest(".phone-sheet-header"))
++            ? { x: touch.clientX, y: touch.clientY, distance: 0, active: false }
++            : null;
++        break;
++      case "touchmove": {
++        if (!this.drag) {
++          break;
++        }
++        let dx = touch.clientX - this.drag.x;
++        let dy = touch.clientY - this.drag.y;
++        if (!this.drag.active) {
++          if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_SLOP) {
++            break;
++          }
++          if (dy <= Math.abs(dx)) {
++            this.drag = null;
++            break;
++          }
++          this.drag.active = true;
++          this.sheet.toggleAttribute("dragging", true);
++        }
++        event.preventDefault();
++        this.drag.distance = Math.max(0, dy);
++        this.sheet.style.transform = `translateY(${this.drag.distance}px)`;
++        break;
++      }
++      default: {
++        let { drag } = this;
++        this.drag = null;
++        if (!drag?.active) {
++          break;
++        }
++        event.preventDefault();
++        this.sheet.removeAttribute("dragging");
++        if (event.type == "touchend" && drag.distance > DRAG_CLOSE) {
++          this.close();
++        } else {
++          this.sheet.style.transform = "";
++        }
++      }
++    }
++  }
++
++  /**
++   * @param {object} options
++   * @param {string} options.id
++   * @param {string} options.icon
++   * @param {string} options.label
++   * @param {string} [options.detail] Second line.
++   * @param {boolean} [options.disabled]
++   * @param {Function} options.action
++   * @param {boolean} [options.keepOpen] Whether the menu stays open.
++   * @param {string} [className]
++   * @returns {Element}
++   */
++  button(
++    { id, icon, label, detail, disabled, action, keepOpen },
++    className = "phone-row"
++  ) {
++    let text = createElement(
++      this.doc,
++      "span",
++      "phone-row-text",
++      createElement(this.doc, "span", "phone-row-label", label)
++    );
++    if (detail) {
++      text.append(createElement(this.doc, "span", "phone-row-detail", detail));
++    }
++    let button = createElement(
++      this.doc,
++      "button",
++      className,
++      createIcon(this.doc, icon),
++      text
++    );
++    button.id = `phone-menu-${id}`;
++    button.disabled = !!disabled;
++    button.addEventListener("click", () =>
++      keepOpen ? action(button) : this.close(action)
++    );
++    return button;
++  }
++
++  command(id) {
++    return () => this.doc.getElementById(id).doCommand();
++  }
++
++  openTab(url) {
++    return () => this.win.switchToTabHavingURI(url, true);
++  }
++
++  navigationRow() {
++    let { win, browser } = this;
++    let uri = browser.currentURI;
++    let isWeb = uri.schemeIs("http") || uri.schemeIs("https");
++    return createElement(
++      this.doc,
++      "div",
++      "phone-menu-navigation",
++      ...[
++        {
++          id: "back",
++          icon: BROWSER_ICONS + "back.svg",
++          label: "Back",
++          disabled: !browser.canGoBack,
++          action: () => win.BrowserCommands.back(),
++        },
++        {
++          id: "forward",
++          icon: BROWSER_ICONS + "forward.svg",
++          label: "Forward",
++          disabled: !browser.canGoForward,
++          action: () => win.BrowserCommands.forward(),
++        },
++        {
++          id: "copy-link",
++          icon: GLOBAL_ICONS + "link.svg",
++          label: "Copy link",
++          disabled: !isWeb,
++          action: () => {
++            Cc["@mozilla.org/widget/clipboardhelper;1"]
++              .getService(Ci.nsIClipboardHelper)
++              .copyString(
++                Services.io.createExposableURI(uri).displaySpec,
++                win.windowGlobalChild?.windowContext
++              );
++            showToast(win, "Link copied");
++          },
++        },
++        {
++          id: "refresh",
++          icon: GLOBAL_ICONS + "reload.svg",
++          label: "Refresh",
++          action: () => win.BrowserCommands.reload(),
++        },
++      ].map(options => this.button(options, "phone-action"))
++    );
++  }
++
++  pageGroup() {
++    let { win, browser } = this;
++    let uri = browser.currentURI;
++    let isWeb = uri.schemeIs("http") || uri.schemeIs("https");
++
++    let bookmark = this.button({
++      id: "bookmark",
++      icon: BROWSER_ICONS + "bookmark-hollow.svg",
++      label: "Bookmark page",
++      disabled: !isWeb,
++      action: () => win.PlacesCommandHook.bookmarkPage(),
++    });
++    if (isWeb) {
++      lazy.PlacesUtils.bookmarks
++        .fetch({ url: Services.io.createExposableURI(uri).spec })
++        .then(info => {
++          if (info) {
++            bookmark.querySelector(".phone-row-label").textContent =
++              "Edit bookmark";
++            bookmark.querySelector("img").src = BROWSER_ICONS + "bookmark.svg";
++          }
++        })
++        .catch(console.error);
++    }
++
++    let isDesktop = browser.browsingContext.forceDesktopViewport;
++    let desktop = this.button({
++      id: "desktop-site",
++      icon: BROWSER_ICONS + "device-desktop.svg",
++      label: "Desktop site",
++      disabled: !isWeb,
++      action: () => this.setDesktopSite(!isDesktop),
++    });
++    desktop.setAttribute("aria-pressed", isDesktop);
++    desktop.append(
++      createElement(this.doc, "span", "phone-pill", isDesktop ? "On" : "Off")
++    );
++
++    return createElement(
++      this.doc,
++      "div",
++      "phone-group",
++      bookmark,
++      this.button({
++        id: "find",
++        icon: GLOBAL_ICONS + "search-glass.svg",
++        label: "Find in page",
++        action: this.command("cmd_find"),
++      }),
++      desktop,
++      ...this.extensions(),
++      ...this.more()
++    );
++  }
++
++  /**
++   * Requests the desktop version of the site in this tab, or the phone one.
++   *
++   * @param {boolean} enable
++   */
++  setDesktopSite(enable) {
++    let { browsingContext } = this.browser;
++    let major = Services.appinfo.version.split(".")[0];
++    browsingContext.forceDesktopViewport = enable;
++    browsingContext.customUserAgent = enable
++      ? `Mozilla/5.0 (X11; Linux x86_64; rv:${major}.0) Gecko/20100101 Firefox/${major}.0`
++      : "";
++    this.win.BrowserCommands.reloadSkipCache();
++  }
++
++  /**
++   * A row that shows and hides the rows after it.
++   *
++   * @param {object} options See button().
++   * @param {string} count Shown next to the arrow.
++   * @param {Element[]} rows
++   * @returns {Element[]}
++   */
++  expandable(options, count, rows) {
++    let list = createElement(this.doc, "div", "phone-subrows", ...rows);
++    list.hidden = true;
++    let row = this.button({
++      ...options,
++      keepOpen: true,
++      action: button => {
++        list.hidden = !list.hidden;
++        button.setAttribute("aria-expanded", !list.hidden);
++        if (!list.hidden) {
++          list.scrollIntoView({ block: "nearest", behavior: "smooth" });
++        }
++      },
++    });
++    row.setAttribute("aria-expanded", "false");
++    row.append(
++      createElement(
++        this.doc,
++        "span",
++        "phone-pill",
++        count,
++        createIcon(this.doc, GLOBAL_ICONS + "arrow-down.svg", "phone-arrow")
++      )
++    );
++    return [row, list];
++  }
++
++  extensions() {
++    let { win } = this;
++    let { gUnifiedExtensions } = win;
++    let extensions = gUnifiedExtensions
++      .getActivePolicies()
++      .map(policy => policy.extension)
++      .sort((a, b) => a.name.localeCompare(b.name));
++    let rows = extensions.map((extension, i) =>
++      this.button({
++        id: `extension-${i}`,
++        icon:
++          extension.getPreferredIcon(32) ||
++          "chrome://mozapps/skin/extensions/extensionGeneric.svg",
++        label: extension.name,
++        action: () => {
++          let action = gUnifiedExtensions.browserActionFor(extension.policy);
++          if (action) {
++            action.triggerAction(win);
++          } else {
++            win.BrowserAddonUI.manageAddon(extension.id, "unifiedExtensions");
++          }
++        },
++      })
++    );
++    rows.push(
++      this.button({
++        id: "manage-extensions",
++        icon: GLOBAL_ICONS + "settings.svg",
++        label: "Manage extensions",
++        action: () =>
++          win.BrowserAddonUI.openAddonsMgr("addons://list/extension"),
++      })
++    );
++    return this.expandable(
++      {
++        id: "extensions",
++        icon: "chrome://mozapps/skin/extensions/extension.svg",
++        label: "Extensions",
++        detail: extensions.map(e => e.name).join(", ") || "None installed",
++      },
++      String(extensions.length || ""),
++      rows
++    );
++  }
++
++  /**
++   * "More" makes place for the rows it stands for.
++   *
++   * @returns {Element[]}
++   */
++  more() {
++    let { win, browser } = this;
++    let uri = browser.currentURI;
++    let isWeb = uri.schemeIs("http") || uri.schemeIs("https");
++    let isDisabled = id =>
++      this.doc.getElementById(id).getAttribute("disabled") == "true";
++    let rows = [
++      {
++        id: "translate",
++        icon: BROWSER_ICONS + "translations.svg",
++        label: "Translate page",
++        disabled: isDisabled("cmd_translate"),
++        action: this.command("cmd_translate"),
++      },
++      {
++        id: "report-broken-site",
++        icon: GLOBAL_ICONS + "lightbulb.svg",
++        label: "Report broken site",
++        disabled: !isWeb || isDisabled("cmd_reportBrokenSite"),
++        action: () =>
++          win.PanelUI.showSubView(
++            "report-broken-site-popup-mainView",
++            win.PanelUI.menuButton
++          ),
++      },
++      {
++        id: "add-shortcut",
++        icon: BROWSER_ICONS + "pin.svg",
++        label: "Add to shortcuts",
++        disabled: !isWeb,
++        action: () => this.addShortcut(),
++      },
++      {
++        id: "save-pdf",
++        icon: GLOBAL_ICONS + "pdf.svg",
++        label: "Save as PDF",
++        action: () => this.savePDF(),
++      },
++      {
++        id: "print",
++        icon: GLOBAL_ICONS + "print.svg",
++        label: "Print",
++        disabled: isDisabled("cmd_print"),
++        action: this.command("cmd_print"),
++      },
++      {
++        id: "private-window",
++        icon: BROWSER_ICONS + "privateBrowsing.svg",
++        label: "New private window",
++        action: this.command("Tools:PrivateBrowsing"),
++      },
++      {
++        id: "classic",
++        icon: BROWSER_ICONS + "menu.svg",
++        label: "All menu options",
++        action: () => win.PanelUI.show(),
++      },
++    ].map(options => this.button(options));
++    let more = this.button({
++      id: "more",
++      icon: GLOBAL_ICONS + "more.svg",
++      label: "More",
++      keepOpen: true,
++      action: button => {
++        button.replaceWith(...rows);
++        rows[0].focus({ preventScroll: true });
++      },
++    });
++    more.setAttribute("aria-expanded", "false");
++    more.append(
++      createElement(
++        this.doc,
++        "span",
++        "phone-pill",
++        createIcon(this.doc, GLOBAL_ICONS + "arrow-down.svg", "phone-arrow")
++      )
++    );
++    return [more];
++  }
++
++  addShortcut() {
++    let { browser, win } = this;
++    lazy.AboutNewTab.activityStream.store.dispatch({
++      type: "TOP_SITES_PIN",
++      data: {
++        site: { url: browser.currentURI.spec, label: browser.contentTitle },
++        index: -1,
++      },
++    });
++    showToast(win, "Added to shortcuts");
++  }
++
++  /**
++   * Saves the page as a PDF file in the downloads folder.
++   */
++  async savePDF() {
++    let { browser, win } = this;
++    let name = (browser.contentTitle || browser.currentURI.displayHost || "page")
++      .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")
++      .slice(0, 80)
++      .replace(/^[\s.]+|[\s.]+$/g, "");
++    try {
++      let folder = await lazy.Downloads.getPreferredDownloadsDirectory();
++      let path = await IOUtils.createUniqueFile(folder, `${name}.pdf`, 0o600);
++      let settings = Cc["@mozilla.org/gfx/printsettings-service;1"]
++        .getService(Ci.nsIPrintSettingsService)
++        .createNewPrintSettings();
++      settings.isInitializedFromPrinter = true;
++      settings.isInitializedFromPrefs = true;
++      settings.printerName = "Firefish PDF";
++      settings.printSilent = true;
++      settings.outputFormat = Ci.nsIPrintSettings.kOutputFormatPDF;
++      settings.outputDestination = Ci.nsIPrintSettings.kOutputDestinationFile;
++      settings.toFileName = path;
++      settings.printBGColors = true;
++      settings.printBGImages = true;
++      showToast(win, "Saving PDF…");
++      await browser.browsingContext.print(settings);
++      showToast(win, `Saved to Downloads: ${PathUtils.filename(path)}`);
++    } catch (ex) {
++      console.error(ex);
++      showToast(win, "The page could not be saved");
++    }
++  }
++
++  libraryRow() {
++    let { win } = this;
++    let subView = id => () =>
++      win.PanelUI.showSubView(id, win.PanelUI.menuButton);
++    return createElement(
++      this.doc,
++      "div",
++      "phone-tiles",
++      ...[
++        {
++          id: "history",
++          icon: BROWSER_ICONS + "history.svg",
++          label: "History",
++          action: subView("PanelUI-history"),
++        },
++        {
++          id: "bookmarks",
++          icon: BROWSER_ICONS + "bookmark-star-on-tray.svg",
++          label: "Bookmarks",
++          action: () => win.BookmarkingUI.showSubView(win.PanelUI.menuButton),
++        },
++        {
++          id: "downloads",
++          icon: "chrome://browser/skin/downloads/downloads.svg",
++          label: "Downloads",
++          action: this.openTab("about:downloads"),
++        },
++        {
++          id: "passwords",
++          icon: BROWSER_ICONS + "login.svg",
++          label: "Passwords",
++          action: () =>
++            lazy.LoginHelper.openPasswordManager(win, {
++              entryPoint: "Mainmenu",
++            }),
++        },
++      ].map(options => this.button(options, "phone-tile"))
++    );
++  }
++
++  accountGroup() {
++    let { win } = this;
++    let state = lazy.UIState.get();
++    let signedOut = state.status == lazy.UIState.STATUS_NOT_CONFIGURED;
++    return createElement(
++      this.doc,
++      "div",
++      "phone-group",
++      this.button({
++        id: "account",
++        icon: BROWSER_ICONS + "fxa/avatar.svg",
++        label: signedOut ? "Sign in" : state.displayName || state.email,
++        detail: signedOut
++          ? "Sync tabs, bookmarks, passwords and more"
++          : "Manage what you back up and sync",
++        action: () => win.openPreferences("paneSync"),
++      }),
++      this.button({
++        id: "settings",
++        icon: GLOBAL_ICONS + "settings.svg",
++        label: "Settings",
++        action: () => win.openPreferences(),
++      })
++    );
++  }
++}
++
++export const PhoneMenu = {
++  _menus: new WeakMap(),
++
++  /**
++   * Opens the menu of a window, or closes it.
++   *
++   * @param {Window} win
++   */
++  toggle(win) {
++    let menu = this._menus.get(win);
++    if (menu && !menu.closed) {
++      menu.close();
++      return;
++    }
++    this._menus.set(win, new Menu(win));
++  },
++};
 diff --git a/browser/components/customizableui/PhonePullToRefresh.sys.mjs b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49ec8da917
@@ -1135,18 +2163,917 @@ index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49
 +    win.document?.getElementById(INDICATOR_ID)?.remove();
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078cda89b94
+--- /dev/null
++++ b/browser/components/customizableui/PhoneTabs.sys.mjs
+@@ -0,0 +1,870 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Tabs in the phone layout, like Firefox for Android: an overview with a card
++ * per tab, and swiping the address bar sideways to go to the next or previous
++ * tab. Both show previews of the pages, which are kept per tab.
++ */
++
++import {
++  createElement,
++  createIcon,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  PageThumbs: "resource://gre/modules/PageThumbs.sys.mjs",
++  PhoneLayout: "moz-src:///browser/components/customizableui/PhoneLayout.sys.mjs",
++  SessionStore: "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
++  SessionWindowUI:
++    "moz-src:///browser/components/sessionstore/SessionWindowUI.sys.mjs",
++});
++
++const OVERVIEW_ID = "phone-tabs";
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const DEFAULT_FAVICON = GLOBAL_ICONS + "defaultFavicon.svg";
++const PREVIEW_WIDTH = 480;
++const CLOSE_MS = 150;
++const UNDO_MS = 6000;
++const MAX_CLOSED_TABS = 25;
++const SWIPE_SLOP = 10;
++const SWIPE_MS = 180;
++// Part of the width, or the speed (CSS px/ms), that completes a swipe.
++const SWIPE_COMMIT = 0.35;
++const SWIPE_VELOCITY = 0.4;
++// How much of the movement is shown when there is no tab on that side.
++const SWIPE_RESISTANCE = 0.2;
++// Upper limit to keep the preview over a tab that takes long to show.
++const SWITCH_TIMEOUT_MS = 1500;
++
++/**
++ * Pictures of the pages: tab -> {canvas, url}.
++ */
++const Previews = {
++  _cache: new WeakMap(),
++
++  get(tab) {
++    return this._cache.get(tab)?.canvas ?? null;
++  },
++
++  /**
++   * Whether the stored picture shows the page that is open in the tab.
++   *
++   * @param {MozTabbrowserTab} tab
++   * @returns {boolean}
++   */
++  isCurrent(tab) {
++    return (
++      this._cache.get(tab)?.url == tab.linkedBrowser?.currentURI?.spec &&
++      !tab.selected
++    );
++  },
++
++  async capture(tab) {
++    let win = tab.documentGlobal;
++    let browser = tab.linkedBrowser;
++    if (!tab.linkedPanel || !browser?.browsingContext) {
++      // Not loaded yet since the start.
++      return null;
++    }
++    let url = browser.currentURI.spec;
++    let area = win.document
++      .getElementById("tabbrowser-tabbox")
++      .getBoundingClientRect();
++    let canvas = createElement(win.document, "canvas", "phone-preview");
++    canvas.width = PREVIEW_WIDTH;
++    canvas.height = Math.round((PREVIEW_WIDTH * area.height) / area.width);
++    try {
++      if (
++        (await lazy.PageThumbs.captureTabPreviewThumbnail(browser, canvas)) ===
++        false
++      ) {
++        return null;
++      }
++    } catch (ex) {
++      // The page went away.
++      return null;
++    }
++    this._cache.set(tab, { canvas, url });
++    return canvas;
++  },
++
++  /**
++   * Copies the picture of a tab, since a canvas can only be in one place.
++   *
++   * @param {MozTabbrowserTab} tab
++   * @returns {Element|null}
++   */
++  copy(tab) {
++    let source = this.get(tab);
++    if (!source) {
++      return null;
++    }
++    let canvas = createElement(source.ownerDocument, "canvas", "phone-preview");
++    canvas.width = source.width;
++    canvas.height = source.height;
++    canvas.getContext("2d").drawImage(source, 0, 0);
++    return canvas;
++  },
++};
++
++function tabIcon(doc, tab) {
++  let icon = createIcon(
++    doc,
++    tab.getAttribute("image") || DEFAULT_FAVICON,
++    "phone-favicon"
++  );
++  icon.addEventListener("error", () => (icon.src = DEFAULT_FAVICON), {
++    once: true,
++  });
++  return icon;
++}
++
++class Overview {
++  constructor(win) {
++    this.win = win;
++    this.doc = win.document;
++    this.cards = new Map();
++    let { doc } = this;
++
++    this.root = createElement(doc, "div", "phone-overlay");
++    this.root.id = OVERVIEW_ID;
++    this.root.setAttribute("role", "dialog");
++    this.root.setAttribute("aria-label", "Tabs");
++    this.root.tabIndex = -1;
++
++    this.count = createElement(doc, "span", "phone-tabs-count");
++    let current = createElement(doc, "button", "phone-tabs-mode", this.count);
++    current.setAttribute("aria-label", "Open tabs");
++    current.setAttribute("aria-current", "true");
++    current.addEventListener("click", () => this.close());
++    this.header = createElement(
++      doc,
++      "div",
++      "phone-tabs-header",
++      this.iconButton(
++        "phone-tabs-mode",
++        BROWSER_ICONS + "privateBrowsing.svg",
++        "Private window",
++        () => {
++          this.close();
++          doc.getElementById("Tools:PrivateBrowsing").doCommand();
++        }
++      ),
++      current,
++      this.iconButton(
++        "phone-tabs-mode",
++        BROWSER_ICONS + "synced-tabs.svg",
++        "Tabs from other devices",
++        () => {
++          this.close();
++          win.PanelUI.showSubView("PanelUI-remotetabs", win.PanelUI.menuButton);
++        }
++      )
++    );
++
++    this.grid = createElement(doc, "div", "phone-tabs-grid");
++    this.scroller = createElement(doc, "div", "phone-tabs-scroller", this.grid);
++
++    this.actions = createElement(doc, "div", "phone-tabs-menu");
++    this.actions.hidden = true;
++
++    // Takes the place of the header while tabs are being selected.
++    this.selectedCount = createElement(doc, "span", "phone-tabs-selected");
++    this.selectionBar = createElement(
++      doc,
++      "div",
++      "phone-tabs-selection",
++      this.iconButton("", GLOBAL_ICONS + "close.svg", "Stop selecting", () =>
++        this.setSelecting(false)
++      ),
++      this.selectedCount,
++      this.iconButton("", BROWSER_ICONS + "bookmark-hollow.svg", "Bookmark", () =>
++        this.bookmarkSelected()
++      ),
++      this.iconButton("", GLOBAL_ICONS + "delete.svg", "Close tabs", () =>
++        this.closeSelected()
++      )
++    );
++    this.selectionBar.hidden = true;
++
++    this.undo = createElement(doc, "div", "phone-tabs-undo", "Tab closed");
++    this.undo.hidden = true;
++    let undoButton = createElement(doc, "button", "", "Undo");
++    undoButton.addEventListener("click", () => {
++      this.undo.hidden = true;
++      lazy.SessionWindowUI.undoCloseTab(win);
++    });
++    this.undo.append(undoButton);
++
++    this.root.append(
++      this.header,
++      this.selectionBar,
++      this.scroller,
++      createElement(
++        doc,
++        "div",
++        "phone-tabs-tools",
++        this.iconButton(
++          "",
++          GLOBAL_ICONS + "search-glass.svg",
++          "Search tabs",
++          () => {
++            this.close();
++            win.gTabsPanel.searchTabs();
++          }
++        ),
++        this.iconButton("", GLOBAL_ICONS + "more.svg", "More", () => {
++          if (this.actions.hidden) {
++            this.showActions();
++          } else {
++            this.actions.hidden = true;
++          }
++        })
++      ),
++      this.iconButton(
++        "phone-tabs-new",
++        GLOBAL_ICONS + "plus.svg",
++        "New tab",
++        () => {
++          this.close();
++          doc.getElementById("cmd_newNavigatorTab").doCommand();
++        }
++      ),
++      this.actions,
++      this.undo
++    );
++
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        if (this.selecting) {
++          this.setSelecting(false);
++        } else {
++          this.close();
++        }
++      }
++    });
++    this.scroller.addEventListener("click", () => (this.actions.hidden = true));
++
++    // Only make pictures of the cards that come into view.
++    this.observer = new win.IntersectionObserver(
++      entries => {
++        for (let entry of entries) {
++          if (entry.isIntersecting) {
++            this.observer.unobserve(entry.target);
++            this.refreshPreview(entry.target.phoneTab);
++          }
++        }
++      },
++      { root: this.scroller, rootMargin: "200px" }
++    );
++    for (let tab of win.gBrowser.visibleTabs) {
++      this.addCard(tab);
++    }
++    this.updateCount();
++    for (let type of ["TabOpen", "TabClose", "TabSelect", "TabAttrModified"]) {
++      win.gBrowser.tabContainer.addEventListener(type, this);
++    }
++
++    doc.body.append(this.root);
++    this.root.focus({ preventScroll: true });
++    this.cards
++      .get(win.gBrowser.selectedTab)
++      ?.scrollIntoView({ block: "center", behavior: "instant" });
++    this.root.toggleAttribute("open", true);
++  }
++
++  iconButton(className, icon, label, action) {
++    let button = createElement(
++      this.doc,
++      "button",
++      className,
++      createIcon(this.doc, icon)
++    );
++    button.setAttribute("aria-label", label);
++    button.addEventListener("click", action);
++    return button;
++  }
++
++  addCard(tab, before = null) {
++    let { doc } = this;
++    let title = createElement(doc, "span", "phone-card-title", tab.label);
++    let close = this.iconButton(
++      "phone-card-close",
++      GLOBAL_ICONS + "close.svg",
++      "Close tab",
++      event => {
++        event.stopPropagation();
++        this.closeTab(tab);
++      }
++    );
++    let picture = createElement(doc, "div", "phone-card-picture");
++    let card = createElement(
++      doc,
++      "div",
++      "phone-card",
++      createElement(
++        doc,
++        "div",
++        "phone-card-header",
++        tabIcon(doc, tab),
++        title,
++        close
++      ),
++      picture
++    );
++    card.phoneTab = tab;
++    card.tabIndex = 0;
++    card.setAttribute("role", "button");
++    card.setAttribute("aria-label", tab.label);
++    card.toggleAttribute("selected", tab.selected);
++    card.addEventListener("click", () => {
++      if (this.selecting) {
++        this.toggleSelected(tab);
++        return;
++      }
++      this.close();
++      this.win.gBrowser.selectedTab = tab;
++    });
++    card.addEventListener("keydown", event => {
++      if (event.key == "Enter" && event.target == card) {
++        card.click();
++      }
++    });
++    this.addSwipeToClose(card, tab);
++    this.cards.set(tab, card);
++    this.setPicture(tab);
++    this.grid.insertBefore(card, before);
++    this.observer.observe(card);
++  }
++
++  addSwipeToClose(card, tab) {
++    let start = null;
++    let distance = 0;
++    card.addEventListener("touchstart", event => {
++      let touch = event.touches[0];
++      start =
++        event.touches.length == 1
++          ? { x: touch.clientX, y: touch.clientY, active: false }
++          : null;
++      distance = 0;
++    });
++    card.addEventListener(
++      "touchmove",
++      event => {
++        if (!start) {
++          return;
++        }
++        let dx = event.touches[0].clientX - start.x;
++        let dy = event.touches[0].clientY - start.y;
++        if (!start.active) {
++          if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_SLOP) {
++            return;
++          }
++          if (Math.abs(dy) >= Math.abs(dx)) {
++            start = null;
++            return;
++          }
++          start.active = true;
++          card.toggleAttribute("dragging", true);
++        }
++        event.preventDefault();
++        distance = dx;
++        card.style.transform = `translateX(${dx}px)`;
++        card.style.opacity = 1 - Math.min(Math.abs(dx) / 300, 0.7);
++      },
++      { passive: false }
++    );
++    let end = event => {
++      let active = start?.active;
++      start = null;
++      if (!active) {
++        return;
++      }
++      event.preventDefault();
++      card.removeAttribute("dragging");
++      if (
++        event.type == "touchend" &&
++        Math.abs(distance) > card.getBoundingClientRect().width * 0.5
++      ) {
++        this.closeTab(tab);
++        return;
++      }
++      card.style.transform = "";
++      card.style.opacity = "";
++    };
++    card.addEventListener("touchend", end, { passive: false });
++    card.addEventListener("touchcancel", end);
++  }
++
++  setPicture(tab) {
++    let picture = this.cards.get(tab)?.querySelector(".phone-card-picture");
++    picture?.replaceChildren(
++      Previews.copy(tab) ?? tabIcon(this.doc, tab)
++    );
++  }
++
++  async refreshPreview(tab) {
++    if (!Previews.isCurrent(tab) && (await Previews.capture(tab))) {
++      this.setPicture(tab);
++    }
++  }
++
++  updateCount() {
++    this.count.textContent = this.cards.size;
++    if (this.selecting) {
++      this.selectedCount.textContent = `${this.selectedTabs.length} selected`;
++    }
++  }
++
++  closeTab(tab) {
++    let { gBrowser } = this.win;
++    if (tab.closing) {
++      return;
++    }
++    if (gBrowser.visibleTabs.length == 1) {
++      // Closing the last tab would close the app.
++      gBrowser.selectedTab = gBrowser.addTrustedTab(
++        this.win.BROWSER_NEW_TAB_URL
++      );
++    }
++    gBrowser.removeTab(tab);
++    this.undo.hidden = false;
++    this.win.clearTimeout(this.undoTimer);
++    this.undoTimer = this.win.setTimeout(
++      () => (this.undo.hidden = true),
++      UNDO_MS
++    );
++  }
++
++  menuRow(icon, label, action) {
++    let row = createElement(
++      this.doc,
++      "button",
++      "phone-row",
++      createIcon(this.doc, icon),
++      createElement(
++        this.doc,
++        "span",
++        "phone-row-text",
++        createElement(this.doc, "span", "phone-row-label", label)
++      )
++    );
++    row.addEventListener("click", () => action(row));
++    return row;
++  }
++
++  showActions() {
++    let { win } = this;
++    let confirmed = false;
++    let closeAll = this.menuRow(
++      GLOBAL_ICONS + "delete.svg",
++      "Close all tabs",
++      row => {
++        if (confirmed) {
++          this.closeTabs(win.gBrowser.visibleTabs);
++          return;
++        }
++        confirmed = true;
++        row.querySelector(".phone-row-label").textContent =
++          `Tap again to close ${this.cards.size}`;
++      }
++    );
++    closeAll.classList.add("phone-row-danger");
++    this.actions.replaceChildren(
++      this.menuRow(GLOBAL_ICONS + "check.svg", "Select tabs", () =>
++        this.setSelecting(true)
++      ),
++      this.menuRow(GLOBAL_ICONS + "double-checkmark.svg", "Select all", () =>
++        this.setSelecting(true, true)
++      ),
++      this.menuRow(
++        BROWSER_ICONS + "history.svg",
++        "Recently closed tabs",
++        () => this.showClosedTabs()
++      ),
++      this.menuRow(GLOBAL_ICONS + "settings.svg", "Tab settings", () => {
++        this.close();
++        win.openPreferences("paneGeneral");
++      }),
++      closeAll
++    );
++    this.actions.scrollTop = 0;
++    this.actions.hidden = false;
++  }
++
++  showClosedTabs() {
++    let { win } = this;
++    let closed = lazy.SessionStore.getClosedTabDataForWindow(win);
++    let rows = closed.slice(0, MAX_CLOSED_TABS).map((data, index) => {
++      let row = this.menuRow(
++        data.image || DEFAULT_FAVICON,
++        data.title || data.state.entries.at(-1)?.url || "",
++        () => {
++          this.close();
++          lazy.SessionStore.undoCloseTab(win, index);
++        }
++      );
++      let icon = row.querySelector("img");
++      icon.addEventListener("error", () => (icon.src = DEFAULT_FAVICON), {
++        once: true,
++      });
++      return row;
++    });
++    if (!rows.length) {
++      rows.push(
++        createElement(this.doc, "div", "phone-row", "No recently closed tabs")
++      );
++    }
++    this.actions.replaceChildren(...rows);
++    this.actions.scrollTop = 0;
++  }
++
++  setSelecting(selecting, all = false) {
++    this.selecting = selecting;
++    this.actions.hidden = true;
++    this.root.toggleAttribute("selecting", selecting);
++    this.header.hidden = selecting;
++    this.selectionBar.hidden = !selecting;
++    for (let card of this.cards.values()) {
++      card.toggleAttribute("marked", selecting && all);
++    }
++    this.updateCount();
++  }
++
++  toggleSelected(tab) {
++    this.cards.get(tab).toggleAttribute("marked");
++    this.updateCount();
++  }
++
++  get selectedTabs() {
++    return [...this.cards]
++      .filter(([, card]) => card.hasAttribute("marked"))
++      .map(([tab]) => tab);
++  }
++
++  bookmarkSelected() {
++    let tabs = this.selectedTabs;
++    if (!tabs.length) {
++      return;
++    }
++    this.close();
++    this.win.PlacesCommandHook.bookmarkTabs(tabs);
++  }
++
++  closeSelected() {
++    let tabs = this.selectedTabs;
++    if (tabs.length == this.cards.size) {
++      this.closeTabs(tabs);
++      return;
++    }
++    this.setSelecting(false);
++    this.win.gBrowser.removeTabs(tabs);
++  }
++
++  /**
++   * Closes all tabs. A new one is opened first, since closing the last tab
++   * would close the app.
++   *
++   * @param {MozTabbrowserTab[]} tabs
++   */
++  closeTabs(tabs) {
++    let { gBrowser } = this.win;
++    this.close();
++    gBrowser.selectedTab = gBrowser.addTrustedTab(this.win.BROWSER_NEW_TAB_URL);
++    gBrowser.removeTabs(tabs);
++  }
++
++  handleEvent(event) {
++    let tab = event.target;
++    let card = this.cards.get(tab);
++    switch (event.type) {
++      case "TabOpen": {
++        let tabs = this.win.gBrowser.visibleTabs;
++        let next = tabs[tabs.indexOf(tab) + 1];
++        if (tabs.includes(tab)) {
++          this.addCard(tab, this.cards.get(next) ?? null);
++        }
++        break;
++      }
++      case "TabClose":
++        card?.remove();
++        this.cards.delete(tab);
++        break;
++      case "TabSelect":
++        for (let [other, otherCard] of this.cards) {
++          otherCard.toggleAttribute("selected", other == tab);
++        }
++        break;
++      case "TabAttrModified":
++        if (card) {
++          card.querySelector(".phone-card-title").textContent = tab.label;
++          card.querySelector(".phone-favicon").src =
++            tab.getAttribute("image") || DEFAULT_FAVICON;
++        }
++        break;
++    }
++    this.updateCount();
++  }
++
++  close() {
++    if (this.closed) {
++      return;
++    }
++    this.closed = true;
++    this.observer.disconnect();
++    this.win.clearTimeout(this.undoTimer);
++    for (let type of ["TabOpen", "TabClose", "TabSelect", "TabAttrModified"]) {
++      this.win.gBrowser.tabContainer.removeEventListener(type, this);
++    }
++    if (this.root.contains(this.doc.activeElement)) {
++      this.win.gBrowser.selectedBrowser.focus();
++    }
++    this.root.id = "";
++    this.root.removeAttribute("open");
++    this.win.setTimeout(() => this.root.remove(), CLOSE_MS);
++  }
++}
++
++/**
++ * Swiping the address bar sideways. The page follows the finger, with a picture
++ * of the neighbouring tab next to it.
++ */
++class AddressBarSwipe {
++  constructor(win) {
++    this.win = win;
++    this.doc = win.document;
++    this.target = this.doc.getElementById("urlbar-container");
++    for (let type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
++      this.target.addEventListener(type, this, {
++        capture: true,
++        passive: false,
++      });
++    }
++  }
++
++  get page() {
++    return this.doc.getElementById("tabbrowser-tabbox");
++  }
++
++  handleEvent(event) {
++    switch (event.type) {
++      case "touchstart":
++        this.onStart(event);
++        break;
++      case "touchmove":
++        this.onMove(event);
++        break;
++      default:
++        this.onEnd(event);
++    }
++  }
++
++  onStart(event) {
++    if (this.settling) {
++      // The previous swipe is still being shown.
++      event.preventDefault();
++      return;
++    }
++    if (this.swipe?.active) {
++      // A second finger ends it.
++      this.finish(null);
++      return;
++    }
++    this.swipe = null;
++    if (
++      event.touches.length != 1 ||
++      !lazy.PhoneLayout.isActive() ||
++      this.win.gURLBar.focused ||
++      this.win.gURLBar.view.isOpen
++    ) {
++      return;
++    }
++    let { clientX: x, clientY: y } = event.touches[0];
++    this.swipe = { x, y, active: false, lastX: x, time: event.timeStamp, v: 0 };
++  }
++
++  onMove(event) {
++    let { swipe } = this;
++    if (!swipe) {
++      return;
++    }
++    let { clientX, clientY } = event.touches[0];
++    let dx = clientX - swipe.x;
++    if (!swipe.active) {
++      let dy = clientY - swipe.y;
++      if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_SLOP) {
++        return;
++      }
++      if (Math.abs(dy) >= Math.abs(dx)) {
++        this.swipe = null;
++        return;
++      }
++      this.begin(swipe);
++    }
++    event.preventDefault();
++    let elapsed = event.timeStamp - swipe.time;
++    if (elapsed > 0) {
++      swipe.v = 0.6 * ((clientX - swipe.lastX) / elapsed) + 0.4 * swipe.v;
++      swipe.lastX = clientX;
++      swipe.time = event.timeStamp;
++    }
++    swipe.dx = dx;
++    this.move(dx);
++  }
++
++  onEnd(event) {
++    let { swipe } = this;
++    if (!swipe?.active) {
++      this.swipe = null;
++      return;
++    }
++    event.preventDefault();
++    let side = swipe.dx < 0 ? "next" : "previous";
++    let sameWay = Math.sign(swipe.v) == Math.sign(swipe.dx);
++    let rested = event.timeStamp - swipe.time > 100;
++    let commit =
++      event.type == "touchend" &&
++      swipe[side] &&
++      (Math.abs(swipe.dx) > swipe.width * SWIPE_COMMIT
++        ? sameWay || Math.abs(swipe.v) < SWIPE_VELOCITY
++        : !rested && sameWay && Math.abs(swipe.v) > SWIPE_VELOCITY);
++    this.finish(commit ? side : null);
++  }
++
++  begin(swipe) {
++    let { gBrowser } = this.win;
++    let tabs = gBrowser.visibleTabs;
++    let index = tabs.indexOf(gBrowser.selectedTab);
++    let rect = this.page.getBoundingClientRect();
++    swipe.active = true;
++    swipe.width = rect.width;
++    this.layer = createElement(this.doc, "div", "");
++    this.layer.id = "phone-tab-swipe";
++    this.layer.style.top = `${rect.top}px`;
++    this.layer.style.height = `${rect.height}px`;
++    for (let [side, tab] of [
++      ["previous", tabs[index - 1]],
++      ["next", tabs[index + 1]],
++    ]) {
++      if (!tab) {
++        continue;
++      }
++      let page = createElement(this.doc, "div", "phone-swipe-page");
++      let show = () =>
++        page.replaceChildren(
++          Previews.copy(tab) ??
++            createElement(
++              this.doc,
++              "div",
++              "phone-swipe-label",
++              tabIcon(this.doc, tab),
++              createElement(this.doc, "span", "", tab.label)
++            )
++        );
++      show();
++      if (!Previews.isCurrent(tab)) {
++        Previews.capture(tab).then(canvas => canvas && show());
++      }
++      swipe[side] = { tab, page };
++      this.layer.append(page);
++    }
++    // For the way back, and for the overview.
++    Previews.capture(gBrowser.selectedTab);
++    this.doc.body.append(this.layer);
++  }
++
++  move(dx) {
++    let { swipe } = this;
++    if (!swipe[dx < 0 ? "next" : "previous"]) {
++      dx *= SWIPE_RESISTANCE;
++    }
++    this.page.style.transform = `translateX(${dx}px)`;
++    if (swipe.previous) {
++      swipe.previous.page.style.transform = `translateX(${dx - swipe.width}px)`;
++    }
++    if (swipe.next) {
++      swipe.next.page.style.transform = `translateX(${dx + swipe.width}px)`;
++    }
++  }
++
++  /**
++   * Lets the pages slide to their final place.
++   *
++   * @param {"previous"|"next"|null} side The tab to go to.
++   */
++  async finish(side) {
++    let { swipe, layer, win } = this;
++    let { gBrowser } = win;
++    this.swipe = null;
++    this.settling = true;
++    try {
++      let target = 0;
++      if (side) {
++        target = side == "next" ? -swipe.width : swipe.width;
++      }
++      for (let el of [this.page, swipe.previous?.page, swipe.next?.page]) {
++        if (el) {
++          el.style.transition = `transform ${SWIPE_MS}ms ease-out`;
++        }
++      }
++      this.swipe = swipe;
++      this.move(target);
++      this.swipe = null;
++      await new Promise(resolve => win.setTimeout(resolve, SWIPE_MS + 20));
++
++      let tab = side && swipe[side].tab;
++      if (tab && !tab.closing && tab.isConnected) {
++        // Keep the picture until the tab itself is on screen.
++        await new Promise(resolve => {
++          let done = () => {
++            gBrowser.removeEventListener("TabSwitchDone", done);
++            win.clearTimeout(timer);
++            resolve();
++          };
++          let timer = win.setTimeout(done, SWITCH_TIMEOUT_MS);
++          gBrowser.addEventListener("TabSwitchDone", done);
++          gBrowser.selectedTab = tab;
++          this.page.style.transition = "";
++          this.page.style.transform = "";
++        });
++      }
++    } finally {
++      this.page.style.transition = "";
++      this.page.style.transform = "";
++      layer.remove();
++      this.settling = false;
++    }
++  }
++}
++
++export const PhoneTabs = {
++  _overviews: new WeakMap(),
++
++  init(win) {
++    if (lazy.PhoneLayout.isActive() && win.toolbar.visible) {
++      new AddressBarSwipe(win);
++    }
++  },
++
++  /**
++   * Opens the tab overview of a window, or closes it.
++   *
++   * @param {Window} win
++   */
++  toggle(win) {
++    let overview = this._overviews.get(win);
++    if (overview && !overview.closed) {
++      overview.close();
++      return;
++    }
++    this._overviews.set(win, new Overview(win));
++  },
++};
+diff --git a/browser/components/customizableui/content/panelUI.js b/browser/components/customizableui/content/panelUI.js
+index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f214966aa8 100644
+--- a/browser/components/customizableui/content/panelUI.js
++++ b/browser/components/customizableui/content/panelUI.js
+@@ -334,6 +334,15 @@ const PanelUI = {
+       return;
+     }
+     this._ensureEventListenersAdded();
++    if (
++      this.panel.state == "closed" &&
++      Services.prefs.getBoolPref("browser.window.phone-layout", false)
++    ) {
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs"
++      ).PhoneMenu.toggle(window);
++      return;
++    }
+     if (this.panel.state == "open") {
+       this.hide();
+     } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..2135e9c542c6a73f92be188d7f3a6d53d354dab1 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..0af5a96a4f936cf977f71c23b3c80b3c48231859 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,10 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,13 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
 +    "PhoneAutohide.sys.mjs",
++    "PhoneBookmark.sys.mjs",
 +    "PhoneCover.sys.mjs",
 +    "PhoneLayout.sys.mjs",
++    "PhoneMenu.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
++    "PhoneTabs.sys.mjs",
      "SearchWidgetTracker.sys.mjs",
      "ToolbarContextMenu.sys.mjs",
      "ToolbarDropHandler.sys.mjs",
@@ -1393,7 +3320,7 @@ index 9a07481b8791f5740eaa2e664af8c499482bfb1e..3151ebc6964dd51bec6609719f0d47bc
                       class="subviewbutton"
                       data-l10n-id="all-tabs-menu-search-all-tabs"
 diff --git a/browser/components/tabbrowser/content/browser-allTabsMenu.js b/browser/components/tabbrowser/content/browser-allTabsMenu.js
-index 6a13c6698beb5e436261841e67db15ca06b45a55..44e9c6acb581a0d5805dbf26bb34948d0c4dfcb9 100644
+index 6a13c6698beb5e436261841e67db15ca06b45a55..50e0d6a20b001b2dd0935de6eb5cc20e869a1e7c 100644
 --- a/browser/components/tabbrowser/content/browser-allTabsMenu.js
 +++ b/browser/components/tabbrowser/content/browser-allTabsMenu.js
 @@ -40,6 +40,13 @@ var gTabsPanel = {
@@ -1420,6 +3347,19 @@ index 6a13c6698beb5e436261841e67db15ca06b45a55..44e9c6acb581a0d5805dbf26bb34948d
          case "allTabsMenu-containerTabsButton":
            PanelUI.showSubView(this.kElements.containerTabsView, target);
            break;
+@@ -220,6 +230,12 @@ var gTabsPanel = {
+     if (event?.type == "keypress" && event.key != "Enter" && event.key != " ") {
+       return;
+     }
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneTabs.sys.mjs"
++      ).PhoneTabs.toggle(window);
++      return;
++    }
+     this.init();
+     if (this.canOpen) {
+       Glean.browserUiInteraction.allTabsPanelEntrypoint[entrypoint].add(1);
 diff --git a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml b/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
 index c5ad24c258ce44272ec2c997e2e5f52964433c9b..2795a1a04fc77fd18a1ea1025bcc22079ea3df4c 100644
 --- a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
@@ -1559,10 +3499,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..fdf07750a2fd52deb58b61e52251230cdb0e94f5
+index 0000000000000000000000000000000000000000..28127bce911d2a5e4b07617bb1bc49990ef71107
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,1181 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -2034,6 +3974,716 @@ index 0000000000000000000000000000000000000000..fdf07750a2fd52deb58b61e52251230c
 +    pointer-events: none;
 +  }
 +}
++
++/* The menu and the tab overview, laid out like Firefox for Android (see
++ * PhoneMenu.sys.mjs and PhoneTabs.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  .phone-overlay {
++    --phone-sheet-background: light-dark(#f0f0f4, #1c1b1f);
++    --phone-row-background: light-dark(#fff, #302f33);
++    --phone-pill-background: light-dark(#e0e0e6, #1c1b1f);
++    --phone-text: light-dark(#15141a, #fbfbfe);
++    --phone-text-dim: light-dark(#5b5b66, #b5b4bc);
++    --phone-accent: light-dark(#592acb, #8f6bf5);
++
++    position: fixed;
++    inset: 0;
++    z-index: 2147483000;
++    color: var(--phone-text);
++    font-size: 19px;
++    user-select: none;
++    -moz-window-dragging: no-drag;
++
++    &:not([open]) {
++      pointer-events: none;
++    }
++
++    button {
++      appearance: none;
++      margin: 0;
++      border: 0;
++      padding: 0;
++      background: none;
++      color: inherit;
++      font: inherit;
++      min-width: 0;
++
++      &:disabled {
++        opacity: 0.4;
++      }
++
++      &:focus-visible {
++        outline: 2px solid var(--phone-accent);
++        outline-offset: -2px;
++      }
++    }
++
++    [hidden] {
++      display: none !important;
++    }
++
++    .phone-icon,
++    .phone-arrow {
++      width: 24px;
++      height: 24px;
++      flex: none;
++      -moz-context-properties: fill, fill-opacity, stroke;
++      fill: currentColor;
++      stroke: currentColor;
++    }
++
++    .phone-row > .phone-icon,
++    .phone-tile > .phone-icon {
++      opacity: 0.8;
++    }
++  }
++
++  #phone-menu,
++  .phone-overlay:has(> .phone-sheet) {
++    background: transparent;
++    transition: background-color 180ms;
++
++    &[open] {
++      background: rgb(0 0 0 / 0.5);
++    }
++  }
++
++  .phone-sheet {
++    position: absolute;
++    inset-inline: 0;
++    inset-block-end: 0;
++    max-width: 762px;
++    margin-inline: auto;
++    max-height: calc(100% - 38px);
++    box-sizing: border-box;
++    overflow-y: auto;
++    overscroll-behavior: contain;
++    scrollbar-width: none;
++    display: flex;
++    flex-direction: column;
++    gap: 12px;
++    padding: 0 7px 12px;
++    border-radius: 33px 33px 0 0;
++    background: var(--phone-sheet-background);
++    outline: none;
++    transform: translateY(100%);
++    transition: transform 180ms ease-out;
++
++    > * {
++      flex: none;
++    }
++
++    .phone-overlay[open] > & {
++      transform: none;
++    }
++
++    &[dragging] {
++      transition: none;
++    }
++  }
++
++  .phone-sheet-header {
++    position: sticky;
++    top: 0;
++    z-index: 1;
++    margin-inline: -7px;
++    padding: 1px 7px 8px;
++    background: var(--phone-sheet-background);
++  }
++
++  #phone-toast {
++    position: fixed;
++    inset-inline: 16px;
++    inset-block-end: 24px;
++    z-index: 2147483001;
++    padding: 14px 18px;
++    border-radius: 14px;
++    background: light-dark(#15141a, #fbfbfe);
++    color: light-dark(#fbfbfe, #15141a);
++    font-size: 16px;
++    display: flex;
++    align-items: center;
++
++    > span {
++      flex: 1;
++      min-width: 0;
++      overflow-wrap: anywhere;
++    }
++
++    > button {
++      appearance: none;
++      flex: none;
++      border: 0;
++      margin: -14px -18px -14px 0;
++      min-height: 48px;
++      padding: 0 20px;
++      background: none;
++      color: light-dark(#ab8dff, #592acb);
++      font: inherit;
++      font-weight: bold;
++    }
++  }
++
++  /* Full-window screens, such as the bookmark editor. */
++  .phone-screen {
++    display: flex;
++    flex-direction: column;
++    background: var(--phone-sheet-background);
++    outline: none;
++    opacity: 0;
++    transition: opacity 120ms;
++
++    &[open] {
++      opacity: 1;
++    }
++
++    .phone-row-label {
++      flex: 1;
++      min-width: 0;
++      overflow: hidden;
++      white-space: nowrap;
++      text-overflow: ellipsis;
++      text-align: start;
++    }
++  }
++
++  .phone-screen-header {
++    flex: none;
++    display: flex;
++    align-items: center;
++    height: 64px;
++
++    > button {
++      width: 56px;
++      height: 56px;
++    }
++
++    > .phone-screen-title {
++      flex: 1;
++      font-size: 22px;
++    }
++  }
++
++  .phone-screen-body {
++    flex: 1;
++    min-height: 0;
++    overflow-y: auto;
++    scrollbar-width: none;
++    padding: 12px 16px 24px;
++  }
++
++  .phone-screen-fields {
++    display: flex;
++    align-items: center;
++    gap: 16px;
++
++    > .phone-screen-favicon {
++      flex: none;
++      width: 56px;
++      height: 56px;
++      border-radius: 4px;
++    }
++
++    > div {
++      flex: 1;
++      min-width: 0;
++      display: flex;
++      flex-direction: column;
++      gap: 20px;
++    }
++
++    input {
++      appearance: none;
++      width: 100%;
++      height: 54px;
++      box-sizing: border-box;
++      margin: 0;
++      padding: 0 16px;
++      border: 1px solid var(--phone-text-dim);
++      border-radius: 4px;
++      background: none;
++      color: inherit;
++      font: inherit;
++      user-select: text;
++
++      &:focus {
++        outline: 2px solid var(--phone-accent);
++        outline-offset: -1px;
++      }
++    }
++  }
++
++  .phone-screen-label {
++    margin-block: 32px 8px;
++    font-size: 14px;
++  }
++
++  .phone-overlay .phone-screen-folder {
++    display: flex;
++    align-items: center;
++    gap: 16px;
++    width: 100%;
++    min-height: 50px;
++
++    &[selected] {
++      color: var(--phone-accent);
++    }
++  }
++
++  .phone-sheet-handle {
++    width: 32px;
++    height: 4px;
++    margin: 14px auto 12px;
++    border-radius: 2px;
++    background: var(--phone-text-dim);
++  }
++
++  .phone-menu-navigation {
++    display: grid;
++    grid-template-columns: repeat(4, 1fr);
++  }
++
++  .phone-overlay .phone-action,
++  .phone-overlay .phone-tile {
++    display: flex;
++    flex-direction: column;
++    align-items: center;
++    justify-content: center;
++    gap: 6px;
++    min-height: 67px;
++    font-size: 15px;
++  }
++
++  .phone-group {
++    display: flex;
++    flex-direction: column;
++    gap: 2px;
++    border-radius: 29px;
++    overflow: hidden;
++  }
++
++  .phone-subrows {
++    display: flex;
++    flex-direction: column;
++    gap: 2px;
++
++    .phone-overlay & .phone-row {
++      padding-inline-start: 36px;
++    }
++  }
++
++  .phone-overlay .phone-row {
++    display: flex;
++    align-items: center;
++    gap: 17px;
++    width: 100%;
++    min-height: 55px;
++    box-sizing: border-box;
++    padding: 4px 17px;
++    text-align: start;
++    background: var(--phone-row-background);
++    border-radius: 3px;
++
++    &:disabled {
++      opacity: 1;
++      color: color-mix(in srgb, var(--phone-text) 40%, transparent);
++    }
++  }
++
++  .phone-row-text {
++    flex: 1;
++    min-width: 0;
++    display: flex;
++    flex-direction: column;
++
++    > span {
++      overflow: hidden;
++      white-space: nowrap;
++      text-overflow: ellipsis;
++    }
++  }
++
++  .phone-action .phone-row-text,
++  .phone-tile .phone-row-text {
++    flex: none;
++    max-width: 100%;
++  }
++
++  .phone-row-detail {
++    font-size: 15px;
++    color: var(--phone-text-dim);
++  }
++
++  .phone-pill {
++    display: flex;
++    align-items: center;
++    gap: 6px;
++    min-height: 36px;
++    padding: 0 14px;
++    border-radius: 18px;
++    background: var(--phone-pill-background);
++    font-size: 17px;
++    font-weight: 600;
++
++    [aria-expanded] > & {
++      min-height: 26px;
++      padding: 0 8px;
++    }
++
++    [aria-pressed="true"] > & {
++      background: var(--phone-accent);
++      color: #fff;
++    }
++
++    > .phone-arrow {
++      width: 17px;
++      height: 17px;
++    }
++
++    [aria-expanded="true"] > & > .phone-arrow {
++      rotate: 180deg;
++    }
++  }
++
++  .phone-tiles {
++    display: grid;
++    grid-template-columns: repeat(4, 1fr);
++    gap: 2px;
++    border-radius: 29px;
++    overflow: hidden;
++  }
++
++  .phone-overlay .phone-tile {
++    background: var(--phone-row-background);
++    border-radius: 3px;
++  }
++
++  .phone-favicon {
++    width: 19px;
++    height: 19px;
++    flex: none;
++    border-radius: 2px;
++    -moz-context-properties: fill;
++    fill: currentColor;
++  }
++
++  .phone-preview {
++    display: block;
++    width: 100%;
++  }
++
++  /* Tab overview */
++  .phone-overlay:has(> .phone-tabs-header) {
++    display: flex;
++    flex-direction: column;
++    background: var(--phone-sheet-background);
++    outline: none;
++    opacity: 0;
++    transition: opacity 120ms;
++
++    &[open] {
++      opacity: 1;
++    }
++  }
++
++  .phone-tabs-header {
++    flex: none;
++    display: grid;
++    grid-template-columns: repeat(3, 1fr);
++    height: 52px;
++    background: light-dark(#fff, #2b2a33);
++  }
++
++  .phone-overlay .phone-tabs-mode {
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    color: var(--phone-text-dim);
++
++    &[aria-current] {
++      color: inherit;
++      box-shadow: inset 0 -3px 0 -1px currentColor;
++      width: 60px;
++      justify-self: center;
++    }
++  }
++
++  .phone-tabs-count {
++    min-width: 26px;
++    height: 24px;
++    box-sizing: border-box;
++    padding: 0 3px;
++    border: 2px solid currentColor;
++    border-radius: 5px;
++    font-size: 13px;
++    font-weight: bold;
++    line-height: 19px;
++    text-align: center;
++  }
++
++  .phone-tabs-scroller {
++    flex: 1;
++    min-height: 0;
++    overflow-y: auto;
++    overscroll-behavior: contain;
++    scrollbar-width: none;
++  }
++
++  .phone-tabs-grid {
++    display: grid;
++    grid-template-columns: repeat(auto-fill, minmax(167px, 1fr));
++    gap: 17px;
++    padding: 17px 17px 114px;
++  }
++
++  .phone-card {
++    display: flex;
++    flex-direction: column;
++    min-width: 0;
++    height: 238px;
++    box-sizing: border-box;
++    padding: 0 3px 3px;
++    border-radius: 17px;
++    background: var(--phone-row-background);
++    overflow: hidden;
++    touch-action: pan-y;
++    transition: transform 150ms, opacity 150ms;
++
++    &[dragging] {
++      transition: none;
++    }
++
++    &[selected] {
++      box-shadow: 0 0 0 3px var(--phone-accent);
++    }
++  }
++
++  .phone-card-header {
++    flex: none;
++    display: flex;
++    align-items: center;
++    gap: 6px;
++    height: 43px;
++    padding-inline-start: 6px;
++  }
++
++  .phone-card-title {
++    flex: 1;
++    min-width: 0;
++    font-size: 17px;
++    overflow: hidden;
++    white-space: nowrap;
++    text-overflow: ellipsis;
++  }
++
++  .phone-overlay .phone-card-close {
++    flex: none;
++    width: 43px;
++    height: 43px;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++  }
++
++  .phone-card-picture {
++    flex: 1;
++    min-height: 0;
++    border-radius: 0 0 13px 13px;
++    overflow: hidden;
++    background: var(--phone-sheet-background);
++
++    > .phone-favicon {
++      display: block;
++      width: 38px;
++      height: 38px;
++      margin: 71px auto;
++    }
++  }
++
++  .phone-tabs-tools {
++    position: absolute;
++    inset-inline-start: 17px;
++    inset-block-end: 17px;
++    display: flex;
++    border-radius: 29px;
++    background: var(--phone-row-background);
++    box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
++
++    > button {
++      width: 57px;
++      height: 57px;
++      display: flex;
++      align-items: center;
++      justify-content: center;
++    }
++
++    /* Vertical dots. */
++    > button:last-child > img {
++      rotate: 90deg;
++    }
++  }
++
++  .phone-overlay .phone-tabs-new {
++    position: absolute;
++    inset-inline-end: 17px;
++    inset-block-end: 17px;
++    width: 57px;
++    height: 57px;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    border-radius: 17px;
++    background: #592acb;
++    color: #fff;
++    box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
++  }
++
++  .phone-tabs-menu {
++    position: absolute;
++    inset-inline-start: 17px;
++    inset-block-end: 83px;
++    width: 298px;
++    max-height: 60vh;
++    border-radius: 19px;
++    overflow-y: auto;
++    overscroll-behavior: contain;
++    scrollbar-width: none;
++    background: var(--phone-row-background);
++    box-shadow: 0 2px 14px rgb(0 0 0 / 0.5);
++  }
++
++  .phone-overlay .phone-row-danger {
++    color: light-dark(#c50042, #ff8a9b);
++  }
++
++  .phone-tabs-selection {
++    flex: none;
++    display: flex;
++    align-items: center;
++    height: 52px;
++    background: #592acb;
++    color: #fff;
++
++    > button {
++      width: 57px;
++      height: 52px;
++    }
++
++    > .phone-tabs-selected {
++      flex: 1;
++      font-weight: 600;
++    }
++  }
++
++  .phone-overlay[selecting] {
++    .phone-tabs-tools,
++    .phone-tabs-new,
++    .phone-card-close {
++      display: none;
++    }
++
++    .phone-card[selected] {
++      box-shadow: none;
++    }
++
++    .phone-card[marked] {
++      box-shadow: 0 0 0 3px var(--phone-accent);
++      background: color-mix(in srgb, var(--phone-accent) 45%, var(--phone-row-background));
++    }
++  }
++
++  .phone-tabs-undo {
++    position: absolute;
++    inset-inline: 17px;
++    inset-block-end: 83px;
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    min-height: 52px;
++    padding-inline: 19px 4px;
++    border-radius: 14px;
++    background: light-dark(#15141a, #fbfbfe);
++    color: light-dark(#fbfbfe, #15141a);
++
++    > button {
++      min-height: 52px;
++      padding-inline: 17px;
++      font-weight: bold;
++      color: light-dark(#ab8dff, #592acb);
++    }
++  }
++
++  /* Swiping the address bar to another tab. */
++  #urlbar-container {
++    touch-action: pan-y;
++  }
++
++  #phone-tab-swipe {
++    position: fixed;
++    inset-inline: 0;
++    overflow: hidden;
++    pointer-events: none;
++    z-index: 3;
++  }
++
++  .phone-swipe-page {
++    position: absolute;
++    inset: 0;
++    overflow: hidden;
++    background: light-dark(#f0f0f4, #1c1b1f);
++    color: light-dark(#15141a, #fbfbfe);
++    box-shadow: 0 0 14px rgb(0 0 0 / 0.5);
++  }
++
++  .phone-swipe-label {
++    display: flex;
++    flex-direction: column;
++    align-items: center;
++    justify-content: center;
++    gap: 14px;
++    height: 100%;
++    padding: 29px;
++    box-sizing: border-box;
++    text-align: center;
++
++    > .phone-favicon {
++      width: 48px;
++      height: 48px;
++    }
++  }
++}
++
++/* Sizes of the top bar, which match Firefox for Android at the same scale. */
++@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++  :root:root {
++    --urlbar-height: 46px;
++  }
++
++  #nav-bar {
++    min-height: 60px;
++  }
++
++  :root:not([lwtheme]) #navigator-toolbox,
++  :root:not([lwtheme]) #nav-bar {
++    background: light-dark(#f9f9fb, #1c1b1f);
++  }
++
++  :root:not([lwtheme]) #urlbar:not([focused]) > .urlbar-background {
++    background-color: light-dark(#e7e7ec, #302f33);
++  }
++
++  #nav-bar-customization-target > toolbarbutton,
++  #PanelUI-button {
++    min-width: 48px;
++  }
++}
++
++/* There is no pointer that hovers links. */
++@media -moz-pref("browser.window.phone-layout") {
++  #statuspanel {
++    display: none;
++  }
++}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
 index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..4b830004b712df73f5763544c511f040a96d6d68 100644
 --- a/browser/themes/shared/preferences/preferences.css
@@ -2224,6 +4874,36 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..e6880a510a5a02758aca5453360dbf4f
  #endif
  
  #ifdef MOZ_WIDGET_GTK
+diff --git a/services/fxaccounts/FxAccountsDevice.sys.mjs b/services/fxaccounts/FxAccountsDevice.sys.mjs
+index 735ec437264cf1ec119ad43b5e0c48884c76a989..76f178816c155992d365cac166a33972673e04b5 100644
+--- a/services/fxaccounts/FxAccountsDevice.sys.mjs
++++ b/services/fxaccounts/FxAccountsDevice.sys.mjs
+@@ -114,6 +114,10 @@ export class FxAccountsDevice {
+         Ci.nsIHttpProtocolHandler
+       ).oscpu;
+ 
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      // The user of every phone is "defaultuser", which says nothing.
++      return sanitizeDeviceName(`Firefish on ${system}`);
++    }
+     const l10n = new Localization(
+       ["services/accounts.ftl", "branding/brand.ftl"],
+       true
+@@ -135,6 +139,14 @@ export class FxAccountsDevice {
+       Services.prefs.clearUserPref(PREF_DEPRECATED_DEVICE_NAME);
+     }
+     let name = lazy.pref_localDeviceName;
++    if (
++      /^defaultuser.s Nightly on /.test(name) &&
++      Services.prefs.getBoolPref("browser.window.phone-layout", false)
++    ) {
++      // The default name of earlier versions.
++      name = this.getDefaultLocalName();
++      this.setLocalName(name);
++    }
+     if (!name) {
+       name = this.getDefaultLocalName();
+       Services.prefs.setStringPref(PREF_LOCAL_DEVICE_NAME, name);
 diff --git a/toolkit/themes/shared/aboutReader.css b/toolkit/themes/shared/aboutReader.css
 index 63e1df584bd7396b7dff6d230c1a2b9aad2c90d6..0f1377bf88f4f5e87dd0aec652b1c078f62031fa 100644
 --- a/toolkit/themes/shared/aboutReader.css

@@ -1,5 +1,5 @@
 // Sailfish OS phone defaults: ~397 dpi panel (1032x2272), scale 1 in the compositor.
-pref("layout.css.devPixelsPerPx", "2.8");
+pref("layout.css.devPixelsPerPx", "2.4");
 pref("browser.uidensity", 2);
 pref("dom.w3c_touch_events.enabled", 1);
 pref("apz.allow_zooming", true);
@@ -57,3 +57,7 @@ pref("widget.wayland.emulate-refused-fullscreen", true);
 pref("dom.meta-viewport.ignore-in-internal-pages", true);
 // Closing the card quits: bring the tabs back on the next start, like Firefox for Android.
 pref("browser.startup.page", 3);
+
+// Dark by default, for the app and for sites that have a dark version. Both can be changed in Settings.
+pref("ui.systemUsesDarkTheme", 1);
+pref("layout.css.prefers-color-scheme.content-override", 0);
