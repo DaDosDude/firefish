@@ -1318,10 +1318,10 @@ index f20540f39689aa7ab926805d609ea532d1863ce4..7d3567b787dfe319d6c04e9a72d67828
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad92dd0473116c665194b520268a2ccc57fe894f
+index 0000000000000000000000000000000000000000..4d5b2eb8a7b0ae2fb7a798c7c067a632a89dbf2c
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,374 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1481,7 +1481,7 @@ index 0000000000000000000000000000000000000000..ad92dd0473116c665194b520268a2ccc
 +    --phone-panel-margin: var(--space-small);
 +  }
 +
-+  :root :is(#appMenu-popup, #customizationui-widget-panel, #pageActionPanel, #widget-overflow, #unified-extensions-panel, #contentAreaContextMenu) {
++  :root :is(#appMenu-popup, #customizationui-widget-panel, #pageActionPanel, #widget-overflow, #unified-extensions-panel, #contentAreaContextMenu, #full-page-translations-panel, #select-translations-panel) {
 +    --panel-box-shadow-margin: 0px;
 +    --panel-box-shadow: none;
 +    --panel-border-radius: 0px;
@@ -1494,11 +1494,38 @@ index 0000000000000000000000000000000000000000..ad92dd0473116c665194b520268a2ccc
 +  :root #pageActionPanel panelview,
 +  :root #widget-overflow panelview,
 +  :root #appMenu-libraryView,
++  :root #full-page-translations-panel panelview,
 +  :root #unified-extensions-view {
 +    /* The panel's width less its own borders. */
 +    width: calc(100vw - 2 * var(--phone-panel-margin) - 2px);
 +    min-width: 0;
 +    max-width: 100%;
++  }
++
++  /* The translation panels are 31em wide, more than the phone's window. */
++  :root #select-translations-panel {
++    box-sizing: border-box;
++    width: calc(100vw - 2 * var(--phone-panel-margin));
++    min-width: 0;
++  }
++
++  .translations-panel menulist {
++    min-width: 0;
++  }
++
++  .translations-panel-footer-row,
++  #select-translations-panel-footer-button-group {
++    flex-wrap: wrap;
++  }
++
++  #select-translations-panel-lang-selection {
++    display: flex;
++    flex-wrap: wrap;
++
++    > vbox {
++      flex: 1 1 100%;
++      min-width: 0;
++    }
 +  }
 +
 +  /* The inline size set from the content's size must not leave a gap. */
