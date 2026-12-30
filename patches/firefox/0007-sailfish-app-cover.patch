@@ -382,10 +382,10 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +}
 diff --git a/widget/gtk/SailfishCover.cpp b/widget/gtk/SailfishCover.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fed4abc1376d27aff748283afcee70b396992589
+index 0000000000000000000000000000000000000000..044338b732891fd364df0aaa8d74396de71e57ca
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.cpp
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,561 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -486,6 +486,17 @@ index 0000000000000000000000000000000000000000..fed4abc1376d27aff748283afcee70b3
 +
 +static void LogClose(void* aData, qt_extended_surface*) {
 +  SLOG("%s surface close requested", static_cast<const char*>(aData));
++}
++
++// Closing the card in the switcher only sends this event for a surface that has
++// an extended surface, not xdg_toplevel.close. gtk_window_close() sends the
++// delete-event from an idle callback, so the window is not destroyed in here.
++void SailfishCover::OnMainClose(void* aData, qt_extended_surface*) {
++  auto* self = static_cast<SailfishCover*>(aData);
++  SLOG("main surface close requested");
++  if (!self->mShuttingDown && self->mMainShell) {
++    gtk_window_close(GTK_WINDOW(self->mMainShell));
++  }
 +}
 +
 +static void AddLogListener(qt_extended_surface* aSurface, const char* aWhich) {
@@ -642,7 +653,15 @@ index 0000000000000000000000000000000000000000..fed4abc1376d27aff748283afcee70b3
 +    return;
 +  }
 +  mMainSurface = qt_surface_extension_get_extended_surface(mExtension, aSurface);
-+  AddLogListener(mMainSurface, "main");
++  static const qt_extended_surface_listener listener = {
++      [](void*, qt_extended_surface* aExt, int32_t aVisible) {
++        LogVisibility(const_cast<char*>("main"), aExt, aVisible);
++      },
++      [](void*, qt_extended_surface* aExt, const char* aName, wl_array* aValue) {
++        LogProperty(const_cast<char*>("main"), aExt, aName, aValue);
++      },
++      OnMainClose};
++  qt_extended_surface_add_listener(mMainSurface, &listener, this);
 +  SetIdProperty(mMainSurface, "WINID", mMainWinId);
 +  SetStringProperty(mMainSurface, "SAILFISH_COVER_WINDOW",
 +                    nsPrintfCString("__winref:%u", mCoverWinId));
@@ -930,10 +949,10 @@ index 0000000000000000000000000000000000000000..fed4abc1376d27aff748283afcee70b3
 +}
 diff --git a/widget/gtk/SailfishCover.h b/widget/gtk/SailfishCover.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f582d8ea6561f2082b1bc8beced9a00829f20aec
+index 0000000000000000000000000000000000000000..051cb04edec57ce9349fdea03959eb54a2e5bd32
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -990,6 +1009,7 @@ index 0000000000000000000000000000000000000000..f582d8ea6561f2082b1bc8beced9a008
 +                           const gchar* aMethodName, GVariant* aParameters,
 +                           GDBusMethodInvocation* aInvocation, gpointer aData);
 +
++  static void OnMainClose(void* aData, qt_extended_surface* aSurface);
 +  static void OnMainMapChange(GtkWidget* aWidget, gpointer aData);
 +  static gboolean OnCoverDelete(GtkWidget* aWidget, GdkEvent* aEvent,
 +                                gpointer aData);
