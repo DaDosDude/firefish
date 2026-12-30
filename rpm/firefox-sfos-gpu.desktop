@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Firefox GPU
+Name=Firefox
 Exec=/usr/bin/firefox-sfos-gpu %U
 Comment=Web browser
 Categories=Network;WebBrowser;
