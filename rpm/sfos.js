@@ -66,3 +66,6 @@ pref("layout.css.prefers-color-scheme.content-override", 0);
 pref("browser.shell.checkDefaultBrowser", false);
 pref("browser.shell.didSkipDefaultBrowserCheckOnFirstRun", true);
 pref("browser.aboutwelcome.enabled", false);
+
+// Ad blocking lists make /etc/hosts huge, and the C library reads it for every host.
+pref("network.dns.index-large-hosts-file", true);

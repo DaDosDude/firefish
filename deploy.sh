@@ -5,7 +5,7 @@ FX="${FX:-../firefox}"
 cd "$(dirname "$0")"
 export MOZCONFIG=$PWD/mozconfig-sfos
 (cd $FX && ./mach package >/dev/null)
-rm -rf stage && mkdir stage && tar -C stage -xf obj-sfos/dist/firefox-*.tar.xz
+rm -rf stage && mkdir stage && tar -C stage -xf ${SFOS_OBJDIR:-obj-sfos}/dist/firefox-*.tar.xz
 mkdir stage/firefox/sfoslib
 T=sysroot/target/usr/lib64
 for l in libgtk-3 libgdk-3 libepoxy libatk-1.0 libatk-bridge-2.0 libatspi libgdk_pixbuf-2.0; do cp -a $T/$l.so* stage/firefox/sfoslib/; done
@@ -17,6 +17,7 @@ mkdir -p $I && cp maliit-im/out/im-maliit.so $I/
 maliit-im/make-cache.sh /opt/firefox-sfos-gpu > stage/firefox/sfoslib/immodules.cache
 mkdir -p stage/firefox/browser/defaults/preferences
 cp rpm/sfos.js stage/firefox/browser/defaults/preferences/sfos.js
+cp rpm/open-file stage/firefox/open-file
 FXMAJOR=$(cut -d. -f1 "$FX"/browser/config/version.txt)
 echo "pref(\"general.useragent.override\", \"Mozilla/5.0 (Android 14; Mobile; rv:$FXMAJOR.0) Gecko/$FXMAJOR.0 Firefox/$FXMAJOR.0\");" >> stage/firefox/browser/defaults/preferences/sfos.js
 [ "$1" = --no-device ] && exit 0

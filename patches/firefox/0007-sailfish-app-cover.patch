@@ -1,9 +1,9 @@
 diff --git a/browser/components/customizableui/PhoneCover.sys.mjs b/browser/components/customizableui/PhoneCover.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db37547792b41e
+index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de1242dbc25d
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneCover.sys.mjs
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,394 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -37,6 +37,8 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +const UPDATE_DELAY_MS = 400;
 +const ICON_TIMEOUT_MS = 1500;
 +const ICON_SIZE = 64;
++const LOGO = "chrome://branding/content/about-logo.png";
++const LOGO_SIZE = 92;
 +const DEFAULT_ICON = "chrome://global/skin/icons/defaultFavicon.svg";
 +
 +const lazy = {};
@@ -236,6 +238,10 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +    if (!this.cover || win.closed) {
 +      return;
 +    }
++    this.logo = await this.loadIcon(LOGO);
++    if (!this.cover || win.closed) {
++      return;
++    }
 +    if (this.kind == "private") {
 +      this.drawPrivate();
 +    } else if (this.kind == "popout") {
@@ -250,7 +256,15 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +    ctx.textAlign = "center";
 +    ctx.textBaseline = "alphabetic";
 +    ctx.font = "bold 84px sans-serif";
-+    ctx.fillText(String(count), WIDTH / 2, 112);
++    let text = String(count);
++    let offset = this.logo ? LOGO_SIZE + GAP : 0;
++    let left = (WIDTH - offset - ctx.measureText(text).width) / 2;
++    if (this.logo) {
++      ctx.drawImage(this.logo, left, 36, LOGO_SIZE, LOGO_SIZE);
++    }
++    ctx.textAlign = "start";
++    ctx.fillText(text, left + offset, 112);
++    ctx.textAlign = "center";
 +  }
 +
 +  drawPrivate() {
@@ -266,6 +280,10 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +  drawPopout() {
 +    let win = this.win;
 +    let ctx = this.newCanvas("#2b2a33", "#15141a");
++    if (this.logo) {
++      let left = (WIDTH - LOGO_SIZE) / 2;
++      ctx.drawImage(this.logo, left, 36, LOGO_SIZE, LOGO_SIZE);
++    }
 +    let title = win.gBrowser.selectedTab?.label || win.document.title;
 +    ctx.fillStyle = "#fbfbfe";
 +    ctx.textAlign = "center";
@@ -309,7 +327,7 @@ index 0000000000000000000000000000000000000000..e38328aa52aede9677dcef2424db3754
 +      return;
 +    }
 +    // Gone icons would otherwise be kept for ever.
-+    let used = new Set(shown.map(t => t.image).concat(DEFAULT_ICON));
++    let used = new Set(shown.map(t => t.image).concat(DEFAULT_ICON, LOGO));
 +    for (let url of this.icons.keys()) {
 +      if (!used.has(url)) {
 +        this.icons.delete(url);

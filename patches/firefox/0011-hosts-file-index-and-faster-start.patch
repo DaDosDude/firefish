@@ -1,0 +1,444 @@
+diff --git a/netwerk/dns/DNSServiceBase.cpp b/netwerk/dns/DNSServiceBase.cpp
+index 2b8ea28d4f5b41cff6872d8fc0f7ab232cd0dfc5..57021b49c0c98dbf2f9b2cf38ceff010a81c7add 100644
+--- a/netwerk/dns/DNSServiceBase.cpp
++++ b/netwerk/dns/DNSServiceBase.cpp
+@@ -2,6 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
++#include "HostsFileIndex.h"
+ #include "DNSServiceBase.h"
+ 
+ #include "DNS.h"
+@@ -105,6 +106,10 @@ void DNSServiceBase::DoReadEtcHostsFile(ParsingCallback aCallback) {
+ 
+   auto readHostsTask = [aCallback]() {
+     MOZ_ASSERT(!NS_IsMainThread(), "Must not run on the main thread");
++    if (HostsFileIndex::IsUsed()) {
++      // The users of the names ask the index.
++      return;
++    }
+ #if defined(XP_WIN)
+     nsCString path;
+     path.SetLength(MAX_PATH + 1);
+diff --git a/netwerk/dns/GetAddrInfo.cpp b/netwerk/dns/GetAddrInfo.cpp
+index 6437d54a611bb568077615a5411cbc3e61988fd7..498f9231dcde2b8766ad8ce8d61a914faa44a601 100644
+--- a/netwerk/dns/GetAddrInfo.cpp
++++ b/netwerk/dns/GetAddrInfo.cpp
+@@ -23,6 +23,7 @@
+ #include "mozilla/StaticPrefs_network.h"
+ #include "mozilla/net/DNS.h"
+ #include "mozilla/net/DNSPacket.h"
++#include "HostsFileIndex.h"
+ #include "nsError.h"
+ #include "nsHostResolver.h"
+ #include "nsIDNSService.h"
+@@ -276,6 +277,32 @@ _GetAddrInfo_Portable(const nsACString& aCanonHost, uint16_t aAddressFamily,
+   }
+ #endif
+ 
++  nsTArray<NetAddr> fileAddresses;
++  switch (HostsFileIndex::Lookup(aCanonHost, fileAddresses)) {
++    case HostsFileIndex::Result::Blocked:
++      LOG("%s is blocked by the hosts file",
++          PromiseFlatCString(aCanonHost).get());
++      return NS_ERROR_UNKNOWN_HOST;
++    case HostsFileIndex::Result::Found: {
++      fileAddresses.RemoveElementsBy([&](const NetAddr& aAddr) {
++        return (disableIPv4 && aAddr.raw.family == PR_AF_INET) ||
++               (aAddressFamily == PR_AF_INET &&
++                aAddr.raw.family != PR_AF_INET);
++      });
++      if (fileAddresses.IsEmpty()) {
++        return NS_ERROR_UNKNOWN_HOST;
++      }
++      RefPtr<AddrInfo> fileInfo(new AddrInfo(aCanonHost,
++                                             DNSResolverType::Native, 0,
++                                             std::move(fileAddresses)));
++      fileInfo.forget(aAddrInfo);
++      return NS_OK;
++    }
++    case HostsFileIndex::Result::NotFound:
++    case HostsFileIndex::Result::Unused:
++      break;
++  }
++
+   LOG("Resolving %s using PR_GetAddrInfoByName",
+       PromiseFlatCString(aCanonHost).get());
+   PRAddrInfo* prai = PR_GetAddrInfoByName(PromiseFlatCString(aCanonHost).get(),
+diff --git a/netwerk/dns/HostsFileIndex.cpp b/netwerk/dns/HostsFileIndex.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..478e2c9900a811272bf9d1513e385c6d1ccce9d0
+--- /dev/null
++++ b/netwerk/dns/HostsFileIndex.cpp
+@@ -0,0 +1,268 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "HostsFileIndex.h"
++
++#include "mozilla/Atomics.h"
++#include "mozilla/net/DNS.h"
++#include "mozilla/StaticMutex.h"
++#include "mozilla/StaticPrefs_network.h"
++#include "mozilla/UniquePtr.h"
++#include "nsTHashMap.h"
++#include "nsUnicharUtils.h"
++
++#if defined(XP_LINUX) && defined(__GLIBC__)
++#  include <fcntl.h>
++#  include <sys/mman.h>
++#  include <sys/stat.h>
++#  include <unistd.h>
++#  define HOSTS_FILE_INDEX_AVAILABLE 1
++
++// From the C library's <nss.h>, which has the same name as a header of NSS.
++extern "C" MOZ_EXPORT int __nss_configure_lookup(const char* aDatabase,
++                                                 const char* aServices) noexcept;
++#endif
++
++namespace mozilla::net {
++
++#ifdef HOSTS_FILE_INDEX_AVAILABLE
++
++static constexpr char kPath[] = "/etc/hosts";
++// Below this size reading the file for every lookup is cheap enough.
++static constexpr off_t kMinSize = 256 * 1024;
++
++struct HostsIndex {
++  // Sorted hashes of the names that map to 0.0.0.0 or ::, and to 127.0.0.1.
++  nsTArray<uint64_t> mBlocked;
++  nsTArray<uint64_t> mLoopback;
++  // The few names with other addresses.
++  nsTHashMap<nsCStringHashKey, nsTArray<NetAddr>> mOthers;
++  struct stat mStat{};
++};
++
++static StaticMutex sMutex;
++enum class State { Unknown, Unused, Used };
++static State sState MOZ_GUARDED_BY(sMutex) = State::Unknown;
++static UniquePtr<HostsIndex> sIndex MOZ_GUARDED_BY(sMutex);
++// Whether sState is Used, to not wait for the first load on the main thread.
++static Atomic<bool> sLoaded{false};
++
++static inline char ToLower(char aChar) {
++  return aChar >= 'A' && aChar <= 'Z' ? char(aChar + ('a' - 'A')) : aChar;
++}
++
++// 64-bit FNV-1a of the lower case name.
++static uint64_t HashName(const char* aName, size_t aLength) {
++  uint64_t hash = 0xcbf29ce484222325ULL;
++  for (size_t i = 0; i < aLength; i++) {
++    hash = (hash ^ uint8_t(ToLower(aName[i]))) * 0x100000001b3ULL;
++  }
++  return hash;
++}
++
++static bool SameFile(const struct stat& aA, const struct stat& aB) {
++  return aA.st_ino == aB.st_ino && aA.st_size == aB.st_size &&
++         aA.st_mtim.tv_sec == aB.st_mtim.tv_sec &&
++         aA.st_mtim.tv_nsec == aB.st_mtim.tv_nsec;
++}
++
++static void ParseLine(const char* aPos, const char* aEnd, HostsIndex& aIndex) {
++  auto isSpace = [](char aChar) {
++    return aChar == ' ' || aChar == '\t' || aChar == '\r';
++  };
++  auto nextWord = [&]() {
++    while (aPos < aEnd && isSpace(*aPos)) {
++      aPos++;
++    }
++    const char* start = aPos;
++    while (aPos < aEnd && !isSpace(*aPos) && *aPos != '#') {
++      aPos++;
++    }
++    nsDependentCSubstring word(start, aPos - start);
++    if (aPos < aEnd && *aPos == '#') {
++      aEnd = aPos;
++    }
++    return word;
++  };
++
++  nsDependentCSubstring address = nextWord();
++  if (address.IsEmpty()) {
++    return;
++  }
++  bool blocked = address.EqualsLiteral("0.0.0.0") || address.EqualsLiteral("::");
++  bool loopback = address.EqualsLiteral("127.0.0.1");
++  NetAddr addr;
++  if (!blocked && !loopback && NS_FAILED(addr.InitFromString(address))) {
++    return;
++  }
++  while (true) {
++    nsDependentCSubstring name = nextWord();
++    if (name.IsEmpty()) {
++      return;
++    }
++    if (blocked) {
++      aIndex.mBlocked.AppendElement(HashName(name.Data(), name.Length()));
++    } else if (loopback) {
++      aIndex.mLoopback.AppendElement(HashName(name.Data(), name.Length()));
++    } else {
++      nsAutoCString key(name);
++      ::ToLowerCase(key);
++      aIndex.mOthers.LookupOrInsert(key).AppendElement(addr);
++    }
++  }
++}
++
++static UniquePtr<HostsIndex> LoadHostsFile() {
++  int fd = open(kPath, O_RDONLY | O_CLOEXEC);
++  if (fd < 0) {
++    return nullptr;
++  }
++  UniquePtr<HostsIndex> index(new HostsIndex());
++  if (fstat(fd, &index->mStat) || !S_ISREG(index->mStat.st_mode)) {
++    close(fd);
++    return nullptr;
++  }
++  size_t size = index->mStat.st_size;
++  if (size) {
++    // Read instead of mapped: the file may be truncated while it is parsed.
++    UniquePtr<char[]> data(new (fallible) char[size]);
++    size_t length = 0;
++    while (data && length < size) {
++      ssize_t count = read(fd, data.get() + length, size - length);
++      if (count < 0 && errno == EINTR) {
++        continue;
++      }
++      if (count <= 0) {
++        break;
++      }
++      length += count;
++    }
++    if (!data) {
++      close(fd);
++      return nullptr;
++    }
++    index->mBlocked.SetCapacity(length / 24);
++    const char* pos = data.get();
++    const char* end = pos + length;
++    while (pos < end) {
++      const char* newline =
++          static_cast<const char*>(memchr(pos, '\n', end - pos));
++      const char* lineEnd = newline ? newline : end;
++      ParseLine(pos, lineEnd, *index);
++      pos = lineEnd + 1;
++    }
++  }
++  close(fd);
++  index->mBlocked.Sort();
++  index->mBlocked.Compact();
++  index->mLoopback.Sort();
++  index->mLoopback.Compact();
++  return index;
++}
++
++static bool EnsureLoaded() MOZ_REQUIRES(sMutex) {
++  if (sState == State::Unused) {
++    return false;
++  }
++  struct stat current;
++  bool exists = !stat(kPath, &current);
++  if (sState == State::Unknown) {
++    if (!StaticPrefs::network_dns_index_large_hosts_file_AtStartup() ||
++        !exists || current.st_size < kMinSize) {
++      sState = State::Unused;
++      return false;
++    }
++    sIndex = LoadHostsFile();
++    // The other lookups wait for the lock, so nothing uses the C library's
++    // configuration now.
++    if (!sIndex || __nss_configure_lookup("hosts", "dns")) {
++      sIndex = nullptr;
++      sState = State::Unused;
++      return false;
++    }
++    sState = State::Used;
++    sLoaded = true;
++    return true;
++  }
++  if (exists && !SameFile(current, sIndex->mStat)) {
++    if (UniquePtr<HostsIndex> index = LoadHostsFile()) {
++      sIndex = std::move(index);
++    }
++  }
++  return true;
++}
++
++static nsDependentCSubstring WithoutTrailingDot(const nsACString& aHost) {
++  uint32_t length = aHost.Length();
++  if (length > 1 && aHost.Last() == '.') {
++    length--;
++  }
++  return nsDependentCSubstring(aHost.BeginReading(), length);
++}
++
++/* static */
++HostsFileIndex::Result HostsFileIndex::Lookup(const nsACString& aHost,
++                                              nsTArray<NetAddr>& aAddresses) {
++  StaticMutexAutoLock lock(sMutex);
++  if (!EnsureLoaded()) {
++    return Result::Unused;
++  }
++  nsDependentCSubstring host = WithoutTrailingDot(aHost);
++  nsAutoCString key(host);
++  ::ToLowerCase(key);
++  if (auto entry = sIndex->mOthers.Lookup(key)) {
++    aAddresses.AppendElements(entry.Data());
++  }
++  uint64_t hash = HashName(host.BeginReading(), host.Length());
++  if (sIndex->mLoopback.ContainsSorted(hash)) {
++    NetAddr addr;
++    if (NS_SUCCEEDED(addr.InitFromString("127.0.0.1"_ns))) {
++      aAddresses.AppendElement(addr);
++    }
++  }
++  if (!aAddresses.IsEmpty()) {
++    return Result::Found;
++  }
++  return sIndex->mBlocked.ContainsSorted(hash) ? Result::Blocked
++                                               : Result::NotFound;
++}
++
++/* static */
++bool HostsFileIndex::IsUsed() {
++  StaticMutexAutoLock lock(sMutex);
++  return EnsureLoaded();
++}
++
++/* static */
++bool HostsFileIndex::Contains(const nsACString& aHost) {
++  if (!sLoaded) {
++    return false;
++  }
++  StaticMutexAutoLock lock(sMutex);
++  nsDependentCSubstring host = WithoutTrailingDot(aHost);
++  uint64_t hash = HashName(host.BeginReading(), host.Length());
++  nsAutoCString key(host);
++  ::ToLowerCase(key);
++  return sIndex->mBlocked.ContainsSorted(hash) ||
++         sIndex->mLoopback.ContainsSorted(hash) ||
++         sIndex->mOthers.Contains(key);
++}
++
++#else
++
++/* static */
++HostsFileIndex::Result HostsFileIndex::Lookup(const nsACString&,
++                                              nsTArray<NetAddr>&) {
++  return Result::Unused;
++}
++
++/* static */
++bool HostsFileIndex::IsUsed() { return false; }
++
++/* static */
++bool HostsFileIndex::Contains(const nsACString&) { return false; }
++
++#endif
++
++}  // namespace mozilla::net
+diff --git a/netwerk/dns/HostsFileIndex.h b/netwerk/dns/HostsFileIndex.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f66bf4b43425b880926ccbde3ad56d3541a0048c
+--- /dev/null
++++ b/netwerk/dns/HostsFileIndex.h
+@@ -0,0 +1,47 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_net_HostsFileIndex_h
++#define mozilla_net_HostsFileIndex_h
++
++#include "nsString.h"
++#include "nsTArray.h"
++
++namespace mozilla::net {
++
++union NetAddr;
++
++/**
++ * An index of a large /etc/hosts, such as an ad blocking list.
++ *
++ * The C library reads the whole file for every lookup. With hundreds of
++ * thousands of lines that takes about 0.1 s of CPU time per host on a phone.
++ * If the file is large when the first host is looked up, its names are kept in
++ * memory and the C library is told to only use DNS. The file is read again when
++ * it changes. Enabled by network.dns.index-large-hosts-file.
++ */
++class HostsFileIndex {
++ public:
++  enum class Result {
++    // The index is not used: do a normal lookup.
++    Unused,
++    // Not in the file: look it up in DNS.
++    NotFound,
++    // The file maps it to no address.
++    Blocked,
++    // aAddresses has the addresses from the file.
++    Found,
++  };
++
++  // These may read the file, so not for the main thread, except for Contains.
++  static Result Lookup(const nsACString& aHost, nsTArray<NetAddr>& aAddresses);
++  static bool IsUsed();
++
++  // Whether the index is loaded and has this name.
++  static bool Contains(const nsACString& aHost);
++};
++
++}  // namespace mozilla::net
++
++#endif
+diff --git a/netwerk/dns/TRRService.cpp b/netwerk/dns/TRRService.cpp
+index 03ebed0bead5d33d3bac3c227f04403aacff688b..2721b6f067df0dd7e98ade9a2473005d9f8ccd6c 100644
+--- a/netwerk/dns/TRRService.cpp
++++ b/netwerk/dns/TRRService.cpp
+@@ -2,6 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
++#include "HostsFileIndex.h"
+ #include "TRRService.h"
+ 
+ #include "DNSServiceBase.h"
+@@ -1144,7 +1145,8 @@ bool TRRService::IsExcludedFromTRR_unlocked(const nsACString& aHost,
+            nsPromiseFlatCString(aHost).get()));
+       return true;
+     }
+-    if (mEtcHostsDomains.Contains(subdomain)) {
++    if (mEtcHostsDomains.Contains(subdomain) ||
++        HostsFileIndex::Contains(subdomain)) {
+       LOG(("Subdomain [%s] of host [%s] Is Excluded From TRR by /etc/hosts\n",
+            nsPromiseFlatCString(subdomain).get(),
+            nsPromiseFlatCString(aHost).get()));
+diff --git a/netwerk/dns/moz.build b/netwerk/dns/moz.build
+index 414fbc1061b67fc496cdf105c9a1cfb57771ceff..668840f58f1ad2d023471deb87692059b4dcc347 100644
+--- a/netwerk/dns/moz.build
++++ b/netwerk/dns/moz.build
+@@ -73,6 +73,7 @@ UNIFIED_SOURCES += [
+     "DNSServiceBase.cpp",
+     "DNSUtils.cpp",
+     "HostRecordQueue.cpp",
++    "HostsFileIndex.cpp",
+     "HTTPSSVC.cpp",
+     "IDNBlocklistUtils.cpp",
+     "nsDNSService2.cpp",
+diff --git a/toolkit/profile/nsProfileLock.cpp b/toolkit/profile/nsProfileLock.cpp
+index 0e86d8c891dff92b0dcc5e8ea9180bc926cfed6e..ee539d08381c982115f427c67be66dcf0bac8937 100644
+--- a/toolkit/profile/nsProfileLock.cpp
++++ b/toolkit/profile/nsProfileLock.cpp
+@@ -316,7 +316,9 @@ nsresult nsProfileLock::LockWithSymlink(nsIFile* aLockFile,
+   //   1. The browser profile is on a network file system.
+   //   2. The file system does not support fcntl() locking.
+   //   3. The browser is run from two different computers at the same time.
+-#  ifndef MOZ_PROXY_BYPASS_PROTECTION
++  // Firefish: the lookup is left out. Profiles are always on the phone itself, and
++  // it delays the start, by a lot when /etc/hosts is large.
++#  if 0
+   char hostname[256];
+   PRStatus status = PR_GetSystemInfo(PR_SI_HOSTNAME, hostname, sizeof hostname);
+   if (status == PR_SUCCESS) {

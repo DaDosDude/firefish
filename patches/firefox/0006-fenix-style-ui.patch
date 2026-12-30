@@ -220,10 +220,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0582296ef
+index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9054e905a
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,274 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -268,6 +268,13 @@ index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0
 +    if (!win || event.target != this.document) {
 +      return;
 +    }
++    if (event.type == "MozFirstContentfulPaint") {
++      this.sendAsyncMessage("PhoneScroll:Painted");
++      return;
++    }
++    if (this._isOwnPage) {
++      return;
++    }
 +    if (event.type == "resize") {
 +      this._settledAt = Date.now() + RESIZE_SETTLE_MS;
 +      this._ref = win.scrollY;
@@ -299,7 +306,7 @@ index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0
 +          !this.document.fullscreenElement
 +        ) {
 +          let { screenX: x, screenY: y } = event.touches[0];
-+          let canPull = this._canPull(event, win);
++          let canPull = !this._isOwnPage && this._canPull(event, win);
 +          let swipes = this._possibleSwipes(event, win);
 +          if (canPull || swipes.back || swipes.forward) {
 +            let time = Date.now();
@@ -376,6 +383,11 @@ index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0
 +        this._cancelPull();
 +        break;
 +    }
++  }
++
++  // Settings and the like: no hiding of the toolbox and no refreshing.
++  get _isOwnPage() {
++    return this.document.documentURIObject.schemeIs("about");
 +  }
 +
 +  // Whether nothing in the page would use a downward swipe itself.
@@ -488,10 +500,10 @@ index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0
 +}
 diff --git a/browser/actors/PhoneScrollParent.sys.mjs b/browser/actors/PhoneScrollParent.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..05a6677142bb42b8257a68feeb77a308cfca138c
+index 0000000000000000000000000000000000000000..34f2402f3e05a0516392dfd3cce8027dd7eb82ba
 --- /dev/null
 +++ b/browser/actors/PhoneScrollParent.sys.mjs
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,63 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -501,6 +513,8 @@ index 0000000000000000000000000000000000000000..05a6677142bb42b8257a68feeb77a308
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  PhoneAutohide:
 +    "moz-src:///browser/components/customizableui/PhoneAutohide.sys.mjs",
++  PhonePreviews:
++    "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs",
 +  PhonePullToRefresh:
 +    "moz-src:///browser/components/customizableui/PhonePullToRefresh.sys.mjs",
 +  PhoneSwipeHistory:
@@ -509,6 +523,14 @@ index 0000000000000000000000000000000000000000..05a6677142bb42b8257a68feeb77a308
 +
 +export class PhoneScrollParent extends JSWindowActorParent {
 +  receiveMessage(message) {
++    if (message.name == "PhoneScroll:Painted") {
++      let browser = this.manager.rootFrameLoader?.ownerElement;
++      let win = browser?.documentGlobal;
++      if (win?.gBrowser) {
++        lazy.PhonePreviews.onPainted(win, browser);
++      }
++      return;
++    }
 +    if (message.name == "PhoneScroll:Pull") {
 +      let browser = this.manager.rootFrameLoader?.ownerElement;
 +      let win = browser?.documentGlobal;
@@ -598,6 +620,36 @@ index d380089ca59a0728e9378503934b4c6c0432b8af..91463cb2e135a24e5a7fa87605bc2dd5
  
          panel.hidden = false;
          this.recordButtonTelemetry(reason || "extensions_panel_showing");
+diff --git a/browser/base/content/browser-commands.js b/browser/base/content/browser-commands.js
+index ea5aebcd3de9f52a4d91633df495f9a2a4c05195..a7bfdb303a9045599334465f65daec28d5c8b94f 100644
+--- a/browser/base/content/browser-commands.js
++++ b/browser/base/content/browser-commands.js
+@@ -10,6 +10,13 @@ var kSkipCacheFlags =
+ 
+ var BrowserCommands = {
+   back(aEvent) {
++    if (
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs"
++      ).PhoneBack.goBack(window)
++    ) {
++      return;
++    }
+     const where = BrowserUtils.whereToOpenLink(aEvent, false, true);
+ 
+     if (where == "current") {
+@@ -580,7 +587,10 @@ var BrowserCommands = {
+   },
+ 
+   downloadsUI() {
+-    if (PrivateBrowsingUtils.isWindowPrivate(window)) {
++    if (
++      PrivateBrowsingUtils.isWindowPrivate(window) &&
++      !Services.prefs.getBoolPref("browser.window.phone-layout", false)
++    ) {
+       openTrustedLinkIn("about:downloads", "tab");
+     } else {
+       PlacesCommandHook.showPlacesOrganizer("Downloads");
 diff --git a/browser/base/content/browser-context.inc.xhtml b/browser/base/content/browser-context.inc.xhtml
 index 3b1e292a8e48120fd8fbe5f269dec4b92adaa8a4..4135cf94cd48debacf5e52cfb3f6e416d7d9c4a8 100644
 --- a/browser/base/content/browser-context.inc.xhtml
@@ -683,10 +735,22 @@ index 66ccc4330756aca8f7ce2066f6547d9947a70bc2..0f11075ee8467c847b7dbcb77dd3cfe7
              return;
            }
 diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
-index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..0edac9a83791661ebdf532e2190f4afd9c46d5e6 100644
+index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..956a26d0dd3c3c297c0b1ec65e3527f327758e94 100644
 --- a/browser/base/content/browser-init.js
 +++ b/browser/base/content/browser-init.js
-@@ -778,6 +778,23 @@ var gBrowserInit = {
+@@ -270,6 +270,11 @@ var gBrowserInit = {
+   },
+ 
+   onDOMContentLoaded() {
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs"
++      ).PhonePreviews.initEarly(window);
++    }
+     // All of this needs setting up before we create the first remote browser.
+     window.docShell.treeOwner
+       .QueryInterface(Ci.nsIInterfaceRequestor)
+@@ -778,6 +783,28 @@ var gBrowserInit = {
  
      Referrals.maybeLockPref();
  
@@ -706,11 +770,16 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..0edac9a83791661ebdf532e2190f4afd
 +      ChromeUtils.importESModule(
 +        "moz-src:///browser/components/customizableui/PhoneFilePicker.sys.mjs"
 +      ).PhoneFilePicker.register();
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneDownloads.sys.mjs"
++      )
++        .PhoneDownloads.watch()
++        .catch(console.error);
 +    }
      this.delayedStartupFinished = true;
      _resolveDelayedStartup();
      Services.obs.notifyObservers(window, "browser-delayed-startup-finished");
-@@ -1092,6 +1109,16 @@ var gBrowserInit = {
+@@ -1092,6 +1119,16 @@ var gBrowserInit = {
    },
  
    onUnload() {
@@ -728,7 +797,7 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..0edac9a83791661ebdf532e2190f4afd
        { categoryName: "browser-window-unload-begin", jsGlobal: globalThis },
        window
 diff --git a/browser/base/content/browser-places.js b/browser/base/content/browser-places.js
-index 56a05f81b92d0085d178d712989302a1c1897ed1..67505da38b617f6ed19b0d4697fcf7c9ffb615c5 100644
+index 56a05f81b92d0085d178d712989302a1c1897ed1..2239a05a89a1ebe1bf4b0e0ea5eeec6c99eff63e 100644
 --- a/browser/base/content/browser-places.js
 +++ b/browser/base/content/browser-places.js
 @@ -426,6 +426,12 @@ var PlacesCommandHook = {
@@ -744,6 +813,46 @@ index 56a05f81b92d0085d178d712989302a1c1897ed1..67505da38b617f6ed19b0d4697fcf7c9
      let browser = gBrowser.selectedBrowser;
      let url = URL.fromURI(Services.io.createExposableURI(browser.currentURI));
      let info = await PlacesUtils.bookmarks.fetch({ url });
+@@ -575,6 +581,19 @@ var PlacesCommandHook = {
+    *                      AllBookmarks, History, Downloads.
+    */
+   showPlacesOrganizer(item) {
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      // The organizer is a window that does not fit on a phone.
++      if (item == "Downloads") {
++        ChromeUtils.importESModule(
++          "moz-src:///browser/components/customizableui/PhoneDownloads.sys.mjs"
++        ).PhoneDownloads.show(window);
++      } else if (item == "History") {
++        PanelUI.showSubView("PanelUI-history", PanelUI.menuButton);
++      } else {
++        BookmarkingUI.showSubView(PanelUI.menuButton);
++      }
++      return;
++    }
+     var organizer = Services.wm.getMostRecentWindow("Places:Organizer");
+     // Due to bug 528706, getMostRecentWindow can return closed windows.
+     if (!organizer || organizer.closed) {
+diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
+index 4f02b7de11ac8b48780edccb8a2c2829696ef6bc..47eb5a19ad25e34f8b4d3ca6f49abe2856d46454 100644
+--- a/browser/base/content/browser.js
++++ b/browser/base/content/browser.js
+@@ -891,9 +891,14 @@ function UpdateBackForwardCommands(aWebNavigation) {
+   // get inherited into anonymous content, broadcast to other widgets, etc.!
+   // Don't do it if the value hasn't changed! - dwh
+ 
++  let canGoBack =
++    aWebNavigation.canGoBack ||
++    ChromeUtils.importESModule(
++      "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs"
++    ).PhoneBack.canReturn(window);
+   var backDisabled = backCommand.hasAttribute("disabled");
+   var forwardDisabled = forwardCommand.hasAttribute("disabled");
+-  if (backDisabled == aWebNavigation.canGoBack) {
++  if (backDisabled == canGoBack) {
+     if (backDisabled) {
+       backCommand.removeAttribute("disabled");
+     } else {
 diff --git a/browser/base/content/logos/firefox-enterprise.svg b/browser/base/content/logos/firefox-enterprise.svg
 index 64feb7877976c1b0937060b06e81cac13d29b050..413325b43a3036e151245d80d1cb863561acfb31 100644
 --- a/browser/base/content/logos/firefox-enterprise.svg
@@ -16189,11 +16298,32 @@ index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6
    let args;
    if (!urlOrUrlList) {
      // Just pass in the defaultArgs directly. We'll use system principal on the other end.
+diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
+index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..1bf684414c357748fa7221dbc80b1406dcba3782 100644
+--- a/browser/components/BrowserGlue.sys.mjs
++++ b/browser/components/BrowserGlue.sys.mjs
+@@ -700,6 +700,16 @@ BrowserGlue.prototype = {
+     // decide to skip some expensive code paths (eg. starting the GPU process).
+     docElt.setAttribute("windowtype", "navigator:blank");
+ 
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      let opensPage = false;
++      for (let i = 0; i < cmdLine.length; i++) {
++        opensPage ||= !cmdLine.getArgument(i).startsWith("-");
++      }
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs"
++      ).PhonePreviews.fillEarlyWindow(win, !opensPage && !makeWindowPrivate);
++    }
++
+     // Show a blank window as soon as possible after start-up
+     appWin.showInitialViewer();
+ 
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
-index d82a1a9413a905112cb287a8da6b1a1ea589de94..0eb609de850ccd110543bd4695edb0d38585595b 100644
+index d82a1a9413a905112cb287a8da6b1a1ea589de94..b443dfa87d39d621a16d52f25be633ba6e7916df 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
 +++ b/browser/components/DesktopActorRegistry.sys.mjs
-@@ -500,6 +500,29 @@ let JSWINDOWACTORS = {
+@@ -500,6 +500,32 @@ let JSWINDOWACTORS = {
      remoteTypes: ["privilegedabout"],
    },
  
@@ -16205,6 +16335,7 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..0eb609de850ccd110543bd4695edb0d3
 +    child: {
 +      esModuleURI: "resource:///actors/PhoneScrollChild.sys.mjs",
 +      events: {
++        MozFirstContentfulPaint: {},
 +        scroll: { mozSystemGroup: true, passive: true },
 +        resize: { mozSystemGroup: true, passive: true },
 +        touchstart: { mozSystemGroup: true, passive: true },
@@ -16216,6 +16347,8 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..0eb609de850ccd110543bd4695edb0d3
 +
 +    messageManagerGroups: ["browsers"],
 +    enablePreference: "browser.window.phone-layout",
++    // For swiping back from settings.
++    includeParent: true,
 +    allFrames: false,
 +    safeForUntrustedWebProcess: true,
 +  },
@@ -16223,7 +16356,7 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..0eb609de850ccd110543bd4695edb0d3
    ContextMenu: {
      parent: {
        esModuleURI: "resource:///actors/ContextMenuParent.sys.mjs",
-@@ -509,6 +532,10 @@ let JSWINDOWACTORS = {
+@@ -509,6 +535,10 @@ let JSWINDOWACTORS = {
        esModuleURI: "resource:///actors/ContextMenuChild.sys.mjs",
        events: {
          contextmenu: { mozSystemGroup: true },
@@ -16615,6 +16748,115 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +    this._controllers.get(win)?.onScroll(browser, direction);
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneBack.sys.mjs b/browser/components/customizableui/PhoneBack.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ef71abec67c2a131ca4d477d516ca5cd7a4a052
+--- /dev/null
++++ b/browser/components/customizableui/PhoneBack.sys.mjs
+@@ -0,0 +1,103 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Going back from the browser's own pages in the phone layout. Settings and the
++ * like open in a tab, but on a phone they are screens: going back closes them
++ * and shows the page they were opened from, and so does leaving them.
++ */
++
++const PREF_ACTIVE = "browser.window.phone-layout";
++const SCREEN_PAGES =
++  /^about:(addons|config|credits|license|logins|policies|preferences|processes|rights|settings|support|translations)\b/;
++
++export const PhoneBack = {
++  // tab -> the tab that was selected before it was opened
++  _from: new WeakMap(),
++  // tab -> the screen it was opened from, until it is selected
++  _openedFrom: new WeakMap(),
++  // Tabs that were opened for a screen.
++  _screens: new WeakSet(),
++
++  init(win) {
++    win.gBrowser.tabContainer.addEventListener("TabOpen", this);
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this);
++  },
++
++  _isScreen(tab) {
++    return SCREEN_PAGES.test(tab.linkedBrowser?.currentURI?.spec);
++  },
++
++  handleEvent(event) {
++    let tab = event.target;
++    if (event.type == "TabOpen") {
++      let { selectedTab } = tab.documentGlobal.gBrowser;
++      if (selectedTab && this._isScreen(selectedTab)) {
++        this._openedFrom.set(tab, selectedTab);
++      }
++      return;
++    }
++    let { previousTab } = event.detail;
++    if (!previousTab || previousTab.closing) {
++      return;
++    }
++    let fromScreen = this._openedFrom.get(tab) == previousTab;
++    this._openedFrom.delete(tab);
++    if (this._from.get(previousTab) != tab) {
++      this._from.set(tab, previousTab);
++    }
++    let { gBrowser } = tab.documentGlobal;
++    if (
++      this._screens.has(previousTab) &&
++      this._isScreen(previousTab) &&
++      // Not for a page that was just opened from the screen.
++      !fromScreen
++    ) {
++      tab.documentGlobal.setTimeout(() => {
++        if (previousTab.isConnected && !previousTab.closing && !previousTab.selected) {
++          gBrowser.removeTab(previousTab);
++        }
++      }, 0);
++    }
++  },
++
++  /**
++   * Whether going back closes the selected tab.
++   *
++   * @param {Window} win
++   * @returns {boolean}
++   */
++  canReturn(win) {
++    if (!Services.prefs.getBoolPref(PREF_ACTIVE, false) || !win.gBrowser) {
++      return false;
++    }
++    let tab = win.gBrowser.selectedTab;
++    if (!this._isScreen(tab) || tab.linkedBrowser.canGoBack) {
++      return false;
++    }
++    this._screens.add(tab);
++    return true;
++  },
++
++  /**
++   * @param {Window} win
++   * @returns {boolean} Whether the selected tab was closed.
++   */
++  goBack(win) {
++    if (!this.canReturn(win)) {
++      return false;
++    }
++    let { gBrowser } = win;
++    let tab = gBrowser.selectedTab;
++    let from = this._from.get(tab);
++    if (!from?.isConnected || from.closing) {
++      from =
++        gBrowser.visibleTabs.findLast(other => other != tab) ??
++        gBrowser.addTrustedTab(win.BROWSER_NEW_TAB_URL);
++    }
++    gBrowser.selectedTab = from;
++    gBrowser.removeTab(tab);
++    return true;
++  },
++};
 diff --git a/browser/components/customizableui/PhoneBookmark.sys.mjs b/browser/components/customizableui/PhoneBookmark.sys.mjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..d27282b7be6a1f029176b79e5cf1752bb457fbe8
@@ -16900,12 +17142,496 @@ index 0000000000000000000000000000000000000000..d27282b7be6a1f029176b79e5cf1752b
 +    }
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneDownloads.sys.mjs b/browser/components/customizableui/PhoneDownloads.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..36a61b6f0442282126a9c03c2b725375f76f7667
+--- /dev/null
++++ b/browser/components/customizableui/PhoneDownloads.sys.mjs
+@@ -0,0 +1,478 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * The downloads of the phone layout: a screen with the list, instead of the
++ * Library window, and a message when a download is done.
++ */
++
++import {
++  addSwipeBack,
++  createElement,
++  createIcon,
++  showToast,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
++  DownloadHistory: "resource://gre/modules/DownloadHistory.sys.mjs",
++  Downloads: "resource://gre/modules/Downloads.sys.mjs",
++  DownloadsCommon:
++    "moz-src:///browser/components/downloads/DownloadsCommon.sys.mjs",
++  FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
++  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
++});
++
++const SCREEN_ID = "phone-downloads";
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const CLOSE_MS = 150;
++const MAX_ROWS = 200;
++// Part of the Sailfish OS package: hands a file to the app for its type.
++const OPEN_HELPER = "open-file";
++
++// What the browser shows itself.
++const VIEWABLE =
++  /\.(pdf|html?|xhtml|txt|json|xml|svg|png|jpe?g|gif|webp|avif|ico|bmp|webm|mp4|m4v|ogv|mp3|m4a|ogg|oga|opus|flac|wav)$/i;
++const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
++
++function fileName(download) {
++  return download.target?.path
++    ? PathUtils.filename(download.target.path)
++    : download.source.url;
++}
++
++function host(download) {
++  let url = download.source.originalUrl || download.source.url;
++  return URL.parse(url)?.host || URL.parse(url)?.protocol || "";
++}
++
++function formatSize(bytes) {
++  let large = bytes >= 1e6;
++  return new Intl.NumberFormat(undefined, {
++    style: "unit",
++    unit: large ? "megabyte" : "kilobyte",
++    maximumFractionDigits: large ? 1 : 0,
++  }).format(bytes / (large ? 1e6 : 1e3));
++}
++
++function status(download) {
++  if (download.succeeded) {
++    if (download.target.exists === false) {
++      return "File moved or deleted";
++    }
++    let size = download.target.size || download.totalBytes;
++    return size ? `${formatSize(size)} · ${host(download)}` : host(download);
++  }
++  if (download.error) {
++    return `Failed · ${host(download)}`;
++  }
++  if (download.canceled) {
++    return download.hasPartialData ? "Paused" : "Canceled";
++  }
++  let done = formatSize(download.currentBytes || 0);
++  return download.hasProgress
++    ? `${done} of ${formatSize(download.totalBytes)}`
++    : done;
++}
++
++function isActive(download) {
++  return !download.stopped;
++}
++
++class Screen {
++  constructor(win) {
++    this.win = win;
++    this.doc = win.document;
++    this.rows = new Map();
++    let { doc } = this;
++
++    let clear = this.iconButton(
++      GLOBAL_ICONS + "delete.svg",
++      "Clear the list",
++      () => this.clear()
++    );
++    clear.id = "phone-downloads-clear";
++    this.list = createElement(doc, "div", "phone-downloads-list");
++    this.empty = createElement(
++      doc,
++      "div",
++      "phone-screen-label",
++      "No downloads yet"
++    );
++    this.empty.hidden = true;
++    let back = this.iconButton(BROWSER_ICONS + "back.svg", "Back", () =>
++      this.close()
++    );
++    back.id = "phone-downloads-back";
++    this.root = createElement(
++      doc,
++      "div",
++      "phone-overlay phone-screen",
++      createElement(
++        doc,
++        "div",
++        "phone-screen-header",
++        back,
++        createElement(doc, "span", "phone-screen-title", "Downloads"),
++        clear
++      ),
++      createElement(doc, "div", "phone-screen-body", this.empty, this.list)
++    );
++    this.root.id = SCREEN_ID;
++    this.root.setAttribute("role", "dialog");
++    this.root.setAttribute("aria-label", "Downloads");
++    this.root.tabIndex = -1;
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        this.close();
++      }
++    });
++    addSwipeBack(this.root, () => this.close());
++    win.addEventListener("unload", this);
++    doc.body.append(this.root);
++    this.root.focus();
++    this.root.toggleAttribute("open", true);
++    this.load().catch(console.error);
++  }
++
++  async load() {
++    let type = lazy.PrivateBrowsingUtils.isWindowPrivate(this.win)
++      ? lazy.Downloads.ALL
++      : lazy.Downloads.PUBLIC;
++    let source = await lazy.DownloadHistory.getList({
++      type,
++      maxHistoryResults: MAX_ROWS,
++    });
++    if (this.closed) {
++      return;
++    }
++    this.source = source;
++    // Calls onDownloadAdded for the downloads that are there.
++    await source.addView(this);
++    this.updateEmpty();
++  }
++
++  handleEvent() {
++    this.close();
++  }
++
++  iconButton(icon, label, action) {
++    let button = createElement(this.doc, "button", "", createIcon(this.doc, icon));
++    button.setAttribute("aria-label", label);
++    button.addEventListener("click", event => {
++      event.stopPropagation();
++      Promise.resolve(action()).catch(console.error);
++    });
++    return button;
++  }
++
++  onDownloadAdded(download) {
++    let { doc } = this;
++    let name = fileName(download);
++    let detail = createElement(doc, "span", "phone-row-detail");
++    let progress = createElement(doc, "progress", "");
++    let icon = createIcon(
++      doc,
++      GLOBAL_ICONS +
++        (IMAGE.test(name) ? "page-landscape.svg" : "page-portrait.svg")
++    );
++    let toggle = this.iconButton(GLOBAL_ICONS + "close.svg", "Cancel", () =>
++      this.cancel(download)
++    );
++    let more = this.iconButton(GLOBAL_ICONS + "more.svg", "More", () =>
++      this.toggleActions(download)
++    );
++    let main = createElement(
++      doc,
++      "div",
++      "phone-download-main",
++      icon,
++      createElement(
++        doc,
++        "span",
++        "phone-row-text",
++        createElement(doc, "span", "phone-row-label", name),
++        detail,
++        progress
++      ),
++      toggle,
++      more
++    );
++    main.tabIndex = 0;
++    main.setAttribute("role", "button");
++    main.addEventListener("click", () =>
++      this.open(download).catch(console.error)
++    );
++    main.addEventListener("keydown", event => {
++      if (event.key == "Enter" && event.target == main) {
++        main.click();
++      }
++    });
++    let row = createElement(doc, "div", "phone-download", main);
++    row.parts = { detail, progress, toggle, icon, main };
++    row.startTime = Number(download.startTime) || 0;
++    this.rows.set(download, row);
++    // Newest first.
++    let next = [...this.list.children].find(
++      other => other.startTime <= row.startTime
++    );
++    this.list.insertBefore(row, next ?? null);
++    this.update(download);
++    if (download.succeeded) {
++      // Looks whether the file is still there.
++      Promise.resolve(download.refresh?.())
++        .then(() => this.update(download))
++        .catch(() => {});
++    }
++    this.updateEmpty();
++  }
++
++  onDownloadChanged(download) {
++    this.update(download);
++  }
++
++  onDownloadRemoved(download) {
++    this.rows.get(download)?.remove();
++    this.rows.delete(download);
++    this.updateEmpty();
++  }
++
++  updateEmpty() {
++    this.empty.hidden = !!this.rows.size;
++    this.doc.getElementById("phone-downloads-clear")?.toggleAttribute(
++      "disabled",
++      !this.rows.size
++    );
++  }
++
++  update(download) {
++    let row = this.rows.get(download);
++    if (!row) {
++      return;
++    }
++    let { detail, progress, toggle, main } = row.parts;
++    let active = isActive(download);
++    detail.textContent = status(download);
++    toggle.hidden = !active;
++    progress.hidden = !active;
++    if (download.hasProgress) {
++      progress.max = 100;
++      progress.value = download.progress;
++    } else {
++      progress.removeAttribute("value");
++    }
++    main.toggleAttribute(
++      "unavailable",
++      !active && (!download.succeeded || download.target.exists === false)
++    );
++  }
++
++  toggleActions(download) {
++    let row = this.rows.get(download);
++    let open = row.querySelector(".phone-download-actions");
++    for (let other of this.list.querySelectorAll(".phone-download-actions")) {
++      other.remove();
++    }
++    if (open) {
++      return;
++    }
++    let { win, doc } = this;
++    let actions = createElement(doc, "div", "phone-download-actions");
++    let add = (icon, label, action) => {
++      let button = createElement(
++        doc,
++        "button",
++        "phone-screen-folder",
++        createIcon(doc, icon),
++        createElement(doc, "span", "phone-row-label", label)
++      );
++      button.addEventListener("click", () => {
++        actions.remove();
++        Promise.resolve(action()).catch(console.error);
++      });
++      actions.append(button);
++    };
++    let available = download.succeeded && download.target.exists !== false;
++    if (available && VIEWABLE.test(fileName(download))) {
++      add(GLOBAL_ICONS + "open-in-new.svg", "Open in another app", () =>
++        PhoneDownloads.openInApp(win, download)
++      );
++    }
++    if (download.stopped && !download.succeeded && download.start) {
++      add(GLOBAL_ICONS + "reload.svg", "Try again", () => download.start());
++    }
++    add(GLOBAL_ICONS + "link.svg", "Copy link", () => {
++      Cc["@mozilla.org/widget/clipboardhelper;1"]
++        .getService(Ci.nsIClipboardHelper)
++        .copyString(download.source.originalUrl || download.source.url);
++      showToast(win, "Link copied");
++    });
++    add(GLOBAL_ICONS + "close.svg", "Remove from the list", () =>
++      lazy.DownloadsCommon.deleteDownload(download)
++    );
++    if (available) {
++      add(GLOBAL_ICONS + "delete.svg", "Delete file", async () => {
++        await IOUtils.remove(download.target.path, { ignoreAbsent: true });
++        await lazy.DownloadsCommon.deleteDownload(download);
++        showToast(win, "File deleted");
++      });
++      actions.lastChild.classList.add("phone-row-danger");
++    }
++    row.append(actions);
++    actions.scrollIntoView({ block: "nearest" });
++  }
++
++  async cancel(download) {
++    await download.cancel();
++    await download.removePartialData?.();
++  }
++
++  async open(download) {
++    if (isActive(download)) {
++      return;
++    }
++    if (await PhoneDownloads.open(this.win, download)) {
++      this.close();
++    }
++  }
++
++  async clear() {
++    let button = this.doc.getElementById("phone-downloads-clear");
++    if (!button.hasAttribute("confirm")) {
++      button.setAttribute("confirm", "true");
++      showToast(this.win, "Tap again to clear the list. The files stay.");
++      this.win.setTimeout(() => button.removeAttribute("confirm"), 4000);
++      return;
++    }
++    button.removeAttribute("confirm");
++    this.doc.getElementById("phone-toast")?.remove();
++    for (let download of [...this.rows.keys()]) {
++      if (!isActive(download)) {
++        await lazy.DownloadsCommon.deleteDownload(download);
++      }
++    }
++  }
++
++  close() {
++    if (this.closed) {
++      return;
++    }
++    this.closed = true;
++    this.source?.removeView(this);
++    this.win.removeEventListener("unload", this);
++    if (this.root.contains(this.doc.activeElement)) {
++      this.win.gBrowser.selectedBrowser.focus();
++    }
++    this.root.id = "";
++    this.root.removeAttribute("open");
++    this.win.setTimeout(() => this.root.remove(), CLOSE_MS);
++  }
++}
++
++export const PhoneDownloads = {
++  _screens: new WeakMap(),
++  _watching: false,
++
++  show(win) {
++    let screen = this._screens.get(win);
++    if (!screen || screen.closed) {
++      win.document.getElementById("phone-toast")?.remove();
++      this._screens.set(win, new Screen(win));
++    }
++  },
++
++  /**
++   * Opens a finished download, in a tab or in the app for its type.
++   *
++   * @param {Window} win
++   * @param {Download} download
++   * @returns {Promise<boolean>} Whether it is shown in this window.
++   */
++  async open(win, download) {
++    let { path } = download.target;
++    if (!download.succeeded) {
++      return false;
++    }
++    if (!(await IOUtils.exists(path))) {
++      showToast(win, "The file was moved or deleted");
++      return false;
++    }
++    if (!VIEWABLE.test(path)) {
++      this.openInApp(win, download);
++      return false;
++    }
++    win.openTrustedLinkIn(
++      Services.io.newFileURI(new lazy.FileUtils.File(path)).spec,
++      "tab"
++    );
++    return true;
++  },
++
++  openInApp(win, download) {
++    let helper = Services.dirsvc.get("GreD", Ci.nsIFile);
++    helper.append(OPEN_HELPER);
++    let failed = () => showToast(win, "No app can open this file");
++    if (!helper.exists()) {
++      failed();
++      return;
++    }
++    let process = Cc["@mozilla.org/process/util;1"].createInstance(
++      Ci.nsIProcess
++    );
++    process.init(helper);
++    process.runwAsync([download.target.path], 1, (subject, topic) => {
++      if (topic != "process-finished" || process.exitValue) {
++        failed();
++      }
++    });
++  },
++
++  /** Shows a message when a download is done. */
++  async watch() {
++    if (this._watching) {
++      return;
++    }
++    this._watching = true;
++    let list = await lazy.Downloads.getList(lazy.Downloads.ALL);
++    let running = new WeakSet();
++    let ready = false;
++    let changed = download => {
++      if (!download.stopped) {
++        running.add(download);
++        return;
++      }
++      if (!ready || !running.delete(download)) {
++        return;
++      }
++      let win = lazy.BrowserWindowTracker.getTopWindow({
++        private: download.source.isPrivate,
++      });
++      if (!win || this._screens.get(win)?.closed === false) {
++        return;
++      }
++      if (download.succeeded) {
++        showToast(win, `Downloaded “${fileName(download)}”`, {
++          label: "Open",
++          action: () => this.open(win, download),
++        });
++      } else if (download.error) {
++        showToast(win, `“${fileName(download)}” could not be downloaded`, {
++          label: "Downloads",
++          action: () => this.show(win),
++        });
++      }
++    };
++    await list.addView({
++      onDownloadAdded: changed,
++      onDownloadChanged: changed,
++    });
++    ready = true;
++  },
++};
 diff --git a/browser/components/customizableui/PhoneFilePicker.sys.mjs b/browser/components/customizableui/PhoneFilePicker.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..df0ae5142e5a017ad010e0fa3a98850416dfbd12
+index 0000000000000000000000000000000000000000..a5f2269b6c11897231b0034f41664e816b292eb3
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneFilePicker.sys.mjs
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,729 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -16930,6 +17656,8 @@ index 0000000000000000000000000000000000000000..df0ae5142e5a017ad010e0fa3a988504
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
 +  Downloads: "resource://gre/modules/Downloads.sys.mjs",
++  PhoneDownloads:
++    "moz-src:///browser/components/customizableui/PhoneDownloads.sys.mjs",
 +  FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
 +});
 +
@@ -17586,7 +18314,7 @@ index 0000000000000000000000000000000000000000..df0ae5142e5a017ad010e0fa3a988504
 +      this.#files = [file];
 +      showToast(win, `Saving “${file.leafName}”`, {
 +        label: "Downloads",
-+        action: () => win.DownloadsPanel.showDownloadsHistory(),
++        action: () => lazy.PhoneDownloads.show(win),
 +      });
 +      return picker.returnOK;
 +    }
@@ -17635,10 +18363,10 @@ index 0000000000000000000000000000000000000000..df0ae5142e5a017ad010e0fa3a988504
 +};
 diff --git a/browser/components/customizableui/PhoneMenu.sys.mjs b/browser/components/customizableui/PhoneMenu.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac05dd53c0
+index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659996a728c
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneMenu.sys.mjs
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,721 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -17655,6 +18383,9 @@ index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac
 +  AboutNewTab: "resource:///modules/AboutNewTab.sys.mjs",
 +  Downloads: "resource://gre/modules/Downloads.sys.mjs",
 +  LoginHelper: "resource://gre/modules/LoginHelper.sys.mjs",
++  PhoneBack: "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs",
++  PhoneDownloads:
++    "moz-src:///browser/components/customizableui/PhoneDownloads.sys.mjs",
 +  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 +  UIState: "resource://services-sync/UIState.sys.mjs",
 +});
@@ -17958,7 +18689,7 @@ index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac
 +          id: "back",
 +          icon: BROWSER_ICONS + "back.svg",
 +          label: "Back",
-+          disabled: !browser.canGoBack,
++          disabled: !browser.canGoBack && !lazy.PhoneBack.canReturn(win),
 +          action: () => win.BrowserCommands.back(),
 +        },
 +        {
@@ -18298,7 +19029,7 @@ index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac
 +          id: "downloads",
 +          icon: "chrome://browser/skin/downloads/downloads.svg",
 +          label: "Downloads",
-+          action: this.openTab("about:downloads"),
++          action: () => lazy.PhoneDownloads.show(win),
 +        },
 +        {
 +          id: "passwords",
@@ -18355,6 +19086,518 @@ index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac
 +      return;
 +    }
 +    this._menus.set(win, new Menu(win));
++  },
++};
+diff --git a/browser/components/customizableui/PhonePreviews.sys.mjs b/browser/components/customizableui/PhonePreviews.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..014e08ebfd48fd5a49ee7949bb4df5b50b35326e
+--- /dev/null
++++ b/browser/components/customizableui/PhonePreviews.sys.mjs
+@@ -0,0 +1,506 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Pictures of the pages in the phone layout. The tab overview and swiping
++ * between tabs show them, and they stand in for a page that is not painted yet:
++ * for a tab that was not loaded since the start, and while the app starts.
++ *
++ * They are kept in the local profile folder for the open tabs, except for
++ * private windows, and removed together with the browsing history.
++ */
++
++import {
++  createElement,
++  createIcon,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  PageThumbs: "resource://gre/modules/PageThumbs.sys.mjs",
++  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
++  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
++  SessionStore: "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
++});
++
++const PREF_ACTIVE = "browser.window.phone-layout";
++const DEFAULT_FAVICON = "chrome://global/skin/icons/defaultFavicon.svg";
++const PURGE_TOPIC = "browser:purge-session-history";
++const PLACEHOLDER_ID = "phone-tab-placeholder";
++const PREVIEW_WIDTH = 480;
++// Wait for the page to settle before its picture is taken.
++const CAPTURE_DELAY_MS = 1500;
++// Never hide a page longer than this.
++const PLACEHOLDER_MS = 8000;
++const LOADED_DELAY_MS = 300;
++const PREVIOUS_DELAY_MS = 500;
++const PRUNE_DELAY_MS = 30000;
++// The window as it was last seen, for the next start.
++const LAST_PAGE = "last-page.jpg";
++const LAST_TOOLBAR = "last-toolbar.png";
++
++function folder() {
++  return PathUtils.join(PathUtils.localProfileDir, "phone-previews");
++}
++
++function pictureFile(url) {
++  return PathUtils.join(
++    folder(),
++    lazy.PlacesUtils.md5(url, { format: "hex" }) + ".jpg"
++  );
++}
++
++function isWebPage(url) {
++  return /^https?:/.test(url ?? "");
++}
++
++function tabUrl(tab) {
++  let url = tab.linkedBrowser?.currentURI?.spec;
++  if (url != "about:blank" || !tab.isConnected) {
++    return url;
++  }
++  // A tab that is about to be restored does not have its address yet.
++  try {
++    let { entries, index } = JSON.parse(lazy.SessionStore.getTabState(tab));
++    return entries?.at((index || entries.length) - 1)?.url ?? url;
++  } catch (ex) {
++    return url;
++  }
++}
++
++async function saveCanvas(canvas, path, type, quality) {
++  let blob = await new Promise(resolve =>
++    canvas.toBlob(resolve, type, quality)
++  );
++  if (blob) {
++    await IOUtils.makeDirectory(folder(), { ignoreExisting: true });
++    await IOUtils.write(path, new Uint8Array(await blob.arrayBuffer()), {
++      tmpPath: path + ".tmp",
++    });
++  }
++}
++
++/** The start restores the tabs, so the last picture is what will be shown. */
++function restoresTabs() {
++  return (
++    Services.prefs.getBoolPref(PREF_ACTIVE, false) &&
++    Services.prefs.getIntPref("browser.startup.page", 1) == 3
++  );
++}
++
++function lastPicture(name) {
++  let file = Services.dirsvc.get("ProfLD", Ci.nsIFile);
++  file.append("phone-previews");
++  file.append(name);
++  return file.exists() ? Services.io.newFileURI(file).spec : null;
++}
++
++export const PhonePreviews = {
++  // tab -> {canvas, url}
++  _cache: new WeakMap(),
++  // Browsers whose page has been painted.
++  _painted: new WeakSet(),
++  _windows: new WeakMap(),
++  _observing: false,
++
++  tabIcon(doc, tab) {
++    let icon = createIcon(
++      doc,
++      tab.getAttribute("image") || DEFAULT_FAVICON,
++      "phone-favicon"
++    );
++    icon.addEventListener("error", () => (icon.src = DEFAULT_FAVICON), {
++      once: true,
++    });
++    return icon;
++  },
++
++  /**
++   * Whether the stored picture shows the page that is open in the tab.
++   *
++   * @param {MozTabbrowserTab} tab
++   * @returns {boolean}
++   */
++  isCurrent(tab) {
++    return this._cache.get(tab)?.url == tabUrl(tab) && !tab.selected;
++  },
++
++  /**
++   * Takes a picture of a tab, or reads it if the tab is not loaded.
++   *
++   * @param {MozTabbrowserTab} tab
++   * @returns {Promise<?Element>}
++   */
++  async capture(tab) {
++    let win = tab.documentGlobal;
++    let browser = tab.linkedBrowser;
++    let url = tabUrl(tab);
++    if (
++      !tab.linkedPanel ||
++      !browser?.browsingContext ||
++      (isWebPage(url) && !this._painted.has(browser))
++    ) {
++      return this._read(tab, url);
++    }
++    let area = win.document
++      .getElementById("tabbrowser-tabbox")
++      .getBoundingClientRect();
++    if (!area.width || !area.height) {
++      return null;
++    }
++    let canvas = createElement(win.document, "canvas", "phone-preview");
++    canvas.width = PREVIEW_WIDTH;
++    canvas.height = Math.round((PREVIEW_WIDTH * area.height) / area.width);
++    try {
++      if (
++        (await lazy.PageThumbs.captureTabPreviewThumbnail(browser, canvas)) ===
++        false
++      ) {
++        return null;
++      }
++    } catch (ex) {
++      // The page went away.
++      return null;
++    }
++    if (tabUrl(tab) != url) {
++      return null;
++    }
++    this._cache.set(tab, { canvas, url });
++    if (isWebPage(url) && !lazy.PrivateBrowsingUtils.isWindowPrivate(win)) {
++      saveCanvas(canvas, pictureFile(url), "image/jpeg", 0.75).catch(
++        console.error
++      );
++    }
++    return canvas;
++  },
++
++  async _read(tab, url) {
++    let win = tab.documentGlobal;
++    if (!isWebPage(url) || lazy.PrivateBrowsingUtils.isWindowPrivate(win)) {
++      return null;
++    }
++    let path = pictureFile(url);
++    if (!(await IOUtils.exists(path))) {
++      return null;
++    }
++    try {
++      let image = await win.createImageBitmap(
++        await win.File.createFromFileName(path)
++      );
++      let canvas = createElement(win.document, "canvas", "phone-preview");
++      canvas.width = image.width;
++      canvas.height = image.height;
++      canvas.getContext("2d").drawImage(image, 0, 0);
++      image.close();
++      this._cache.set(tab, { canvas, url });
++      return canvas;
++    } catch (ex) {
++      return null;
++    }
++  },
++
++  /**
++   * Copies the picture of a tab, since a canvas can only be in one place.
++   *
++   * @param {MozTabbrowserTab} tab
++   * @returns {?Element}
++   */
++  copy(tab) {
++    let source = this._cache.get(tab)?.canvas;
++    if (!source) {
++      return null;
++    }
++    let canvas = createElement(source.ownerDocument, "canvas", "phone-preview");
++    canvas.width = source.width;
++    canvas.height = source.height;
++    canvas.getContext("2d").drawImage(source, 0, 0);
++    return canvas;
++  },
++
++  /**
++   * The picture of a tab, or its icon and title.
++   *
++   * @param {Document} doc
++   * @param {MozTabbrowserTab} tab
++   * @returns {Element}
++   */
++  pictureOrLabel(doc, tab) {
++    return (
++      this.copy(tab) ??
++      createElement(
++        doc,
++        "div",
++        "phone-swipe-label",
++        this.tabIcon(doc, tab),
++        createElement(doc, "span", "", tab.label)
++      )
++    );
++  },
++
++  /**
++   * Shows the window as it was last seen in the window that is there before the
++   * browser window is loaded.
++   *
++   * @param {Window} win
++   * @param {boolean} useLast False if something else than the last page opens.
++   */
++  fillEarlyWindow(win, useLast) {
++    let doc = win.document;
++    doc.documentElement.style.cssText =
++      "height: 100%; background: #1c1b1f; overflow: hidden;";
++    let { body } = doc;
++    body.style.cssText =
++      "margin: 0; height: 100%; display: flex; flex-direction: column;";
++    let toolbar = useLast && restoresTabs() && lastPicture(LAST_TOOLBAR);
++    let page = toolbar && lastPicture(LAST_PAGE);
++    if (!page) {
++      let logo = createIcon(doc, "chrome://branding/content/about-logo.png", "");
++      logo.style.cssText = "width: 96px; margin: auto;";
++      body.append(logo);
++      return;
++    }
++    this._showsLast = true;
++    for (let src of [toolbar, page]) {
++      let img = createIcon(doc, src, "");
++      img.style.cssText = "display: block; width: 100%; flex: none;";
++      img.decoding = "sync";
++      body.append(img);
++    }
++  },
++
++  /**
++   * Called before the first paint of a browser window.
++   *
++   * @param {Window} win
++   */
++  initEarly(win) {
++    if (!this._showsLast) {
++      return;
++    }
++    this._showsLast = false;
++    let src = lastPicture(LAST_PAGE);
++    if (src) {
++      // The restored tab is selected and loaded while this is shown.
++      this._starting = true;
++      let img = createIcon(win.document, src, "phone-preview");
++      img.decoding = "sync";
++      this._showPlaceholder(win, img);
++    }
++  },
++
++  init(win) {
++    if (!Services.prefs.getBoolPref(PREF_ACTIVE, false)) {
++      return;
++    }
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this);
++    win.gBrowser.tabContainer.addEventListener("TabBrowserDiscarded", this);
++    win.gBrowser.tabContainer.addEventListener("TabAttrModified", this);
++    win.addEventListener("deactivate", this);
++    if (!this._observing) {
++      this._observing = true;
++      Services.obs.addObserver(this, PURGE_TOPIC);
++      lazy.SessionStore.promiseAllWindowsRestored.then(() => {
++        win.setTimeout(() => this._prune().catch(console.error), PRUNE_DELAY_MS);
++        this._starting = false;
++        let tab = win.gBrowser?.selectedTab;
++        if (
++          tab &&
++          !isWebPage(tabUrl(tab)) &&
++          !lazy.SessionStore.isTabRestoring(tab)
++        ) {
++          this._hidePlaceholder(win);
++        }
++      });
++    }
++  },
++
++  handleEvent(event) {
++    if (event.type == "TabBrowserDiscarded") {
++      this._painted.delete(event.target.linkedBrowser);
++      return;
++    }
++    if (event.type == "deactivate") {
++      this._saveWindow(event.currentTarget, true).catch(console.error);
++      return;
++    }
++    let tab = event.target;
++    let win = tab.documentGlobal;
++    if (event.type == "TabAttrModified") {
++      // Done loading: also show pages that have nothing to paint.
++      if (
++        event.detail.changed.includes("busy") &&
++        !tab.hasAttribute("busy") &&
++        isWebPage(tabUrl(tab)) &&
++        !this._painted.has(tab.linkedBrowser)
++      ) {
++        win.setTimeout(() => {
++          if (tab.linkedBrowser) {
++            this.onPainted(win, tab.linkedBrowser);
++          }
++        }, LOADED_DELAY_MS);
++      }
++      return;
++    }
++    if (this._starting) {
++      return;
++    }
++    this._hidePlaceholder(win);
++    let { previousTab } = event.detail;
++    // Not now, that would slow down the switch.
++    win.setTimeout(() => {
++      if (previousTab?.isConnected && !previousTab.closing) {
++        this.capture(previousTab).catch(console.error);
++      }
++    }, PREVIOUS_DELAY_MS);
++    this._scheduleSave(win);
++    if (!isWebPage(tabUrl(tab)) || this._painted.has(tab.linkedBrowser)) {
++      return;
++    }
++    let holder = this._showPlaceholder(win, this.pictureOrLabel(win.document, tab));
++    if (!this._cache.has(tab)) {
++      this._read(tab, tabUrl(tab)).then(canvas => {
++        if (canvas && holder.isConnected) {
++          holder.replaceChildren(this.copy(tab));
++        }
++      });
++    }
++  },
++
++  observe() {
++    this._cache = new WeakMap();
++    IOUtils.remove(folder(), { recursive: true, ignoreAbsent: true }).catch(
++      console.error
++    );
++  },
++
++  /**
++   * The page of a browser is on screen.
++   *
++   * @param {Window} win
++   * @param {Element} browser
++   */
++  onPainted(win, browser) {
++    this._painted.add(browser);
++    if (browser != win.gBrowser.selectedBrowser) {
++      return;
++    }
++    this._hidePlaceholder(win);
++    this._scheduleSave(win);
++  },
++
++  _scheduleSave(win) {
++    win.clearTimeout(this._windows.get(win)?.captureTimer);
++    let captureTimer = win.setTimeout(
++      () => this._saveWindow(win).catch(console.error),
++      CAPTURE_DELAY_MS
++    );
++    this._windows.set(win, { ...this._windows.get(win), captureTimer });
++  },
++
++  _showPlaceholder(win, content) {
++    this._hidePlaceholder(win);
++    let { document: doc } = win;
++    let holder = createElement(doc, "div", "", content);
++    holder.id = PLACEHOLDER_ID;
++    holder.setAttribute("aria-hidden", "true");
++    doc.getElementById("tabbrowser-tabbox").append(holder);
++    let timer = win.setTimeout(() => holder.remove(), PLACEHOLDER_MS);
++    this._windows.set(win, { ...this._windows.get(win), timer });
++    return holder;
++  },
++
++  _hidePlaceholder(win) {
++    win.clearTimeout(this._windows.get(win)?.timer);
++    win.document?.getElementById(PLACEHOLDER_ID)?.remove();
++  },
++
++  /**
++   * Keeps the picture of the selected tab and of the toolbar.
++   *
++   * @param {Window} win
++   * @param {boolean} sharp Whether to make the picture as large as the page.
++   */
++  async _saveWindow(win, sharp = false) {
++    let { gBrowser } = win;
++    let tab = gBrowser?.selectedTab;
++    let toolbox = win.document?.getElementById("navigator-toolbox");
++    if (
++      !tab ||
++      win.closed ||
++      !win.toolbar.visible ||
++      win.fullScreen ||
++      win.innerWidth > win.innerHeight ||
++      win.gURLBar.focused ||
++      lazy.PrivateBrowsingUtils.isWindowPrivate(win)
++    ) {
++      return;
++    }
++    if (!isWebPage(tabUrl(tab))) {
++      // The next start does not show a page then.
++      await IOUtils.remove(PathUtils.join(folder(), LAST_PAGE), {
++        ignoreAbsent: true,
++      });
++      return;
++    }
++    if (!this._painted.has(tab.linkedBrowser)) {
++      return;
++    }
++    let canvas = await this.capture(tab);
++    if (!canvas || win.closed || !tab.selected) {
++      return;
++    }
++    if (sharp) {
++      let full = createElement(win.document, "canvas", "");
++      full.width = Math.round(win.innerWidth * win.devicePixelRatio);
++      full.height = Math.round((full.width * canvas.height) / canvas.width);
++      if (
++        (await lazy.PageThumbs.captureTabPreviewThumbnail(
++          tab.linkedBrowser,
++          full
++        )) !== false
++      ) {
++        canvas = full;
++      }
++    }
++    let { width, height } = toolbox.getBoundingClientRect();
++    let image = await win.browsingContext.currentWindowGlobal.drawSnapshot(
++      new win.DOMRect(0, 0, width, height),
++      win.devicePixelRatio,
++      "rgb(28, 27, 31)"
++    );
++    let bar = createElement(win.document, "canvas", "");
++    bar.width = image.width;
++    bar.height = image.height;
++    bar.getContext("2d").drawImage(image, 0, 0);
++    image.close();
++    await saveCanvas(bar, PathUtils.join(folder(), LAST_TOOLBAR), "image/png");
++    await saveCanvas(
++      canvas,
++      PathUtils.join(folder(), LAST_PAGE),
++      "image/jpeg",
++      0.8
++    );
++  },
++
++  /** Removes the pictures of tabs that are gone. */
++  async _prune() {
++    let keep = new Set([LAST_PAGE, LAST_TOOLBAR]);
++    for (let win of Services.wm.getEnumerator("navigator:browser")) {
++      for (let tab of win.gBrowser?.tabs ?? []) {
++        let url = tabUrl(tab);
++        if (isWebPage(url)) {
++          keep.add(PathUtils.filename(pictureFile(url)));
++        }
++      }
++    }
++    for (let path of await IOUtils.getChildren(folder(), {
++      ignoreAbsent: true,
++    })) {
++      if (!keep.has(PathUtils.filename(path))) {
++        await IOUtils.remove(path, { ignoreAbsent: true });
++      }
++    }
 +  },
 +};
 diff --git a/browser/components/customizableui/PhonePullToRefresh.sys.mjs b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
@@ -18429,10 +19672,10 @@ index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49
 +};
 diff --git a/browser/components/customizableui/PhoneSwipeHistory.sys.mjs b/browser/components/customizableui/PhoneSwipeHistory.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fa4ded9d1b2e6e2441e4f1f40644dd3660ea952
+index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d5a98ce39
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneSwipeHistory.sys.mjs
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -18442,6 +19685,8 @@ index 0000000000000000000000000000000000000000..5fa4ded9d1b2e6e2441e4f1f40644dd3
 + * forward (to the left), like pages of Sailfish OS apps. The PhoneScroll actor
 + * reports the swipes that the page does not use itself.
 + */
++
++import { PhoneBack } from "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs";
 +
 +const INDICATOR_ID = "phone-swipe-indicator";
 +const SIZE = 48;
@@ -18463,7 +19708,9 @@ index 0000000000000000000000000000000000000000..5fa4ded9d1b2e6e2441e4f1f40644dd3
 +      state == "cancel" ||
 +      browser != gBrowser.selectedBrowser ||
 +      win.fullScreen ||
-+      !(back ? gBrowser.canGoBack : gBrowser.canGoForward)
++      !(back
++        ? gBrowser.canGoBack || PhoneBack.canReturn(win)
++        : gBrowser.canGoForward)
 +    ) {
 +      this.hide(win);
 +      return;
@@ -18508,10 +19755,10 @@ index 0000000000000000000000000000000000000000..5fa4ded9d1b2e6e2441e4f1f40644dd3
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078cda89b94
+index 0000000000000000000000000000000000000000..6377e21ead0ea4bea16c304a10cded527663fba6
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,780 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -18526,11 +19773,12 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +  createElement,
 +  createIcon,
 +} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++import { PhoneBack } from "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs";
++import { PhonePreviews } from "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs";
 +
 +const lazy = {};
 +
 +ChromeUtils.defineESModuleGetters(lazy, {
-+  PageThumbs: "resource://gre/modules/PageThumbs.sys.mjs",
 +  PhoneLayout: "moz-src:///browser/components/customizableui/PhoneLayout.sys.mjs",
 +  SessionStore: "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
 +  SessionWindowUI:
@@ -18541,7 +19789,6 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +const BROWSER_ICONS = "chrome://browser/skin/";
 +const GLOBAL_ICONS = "chrome://global/skin/icons/";
 +const DEFAULT_FAVICON = GLOBAL_ICONS + "defaultFavicon.svg";
-+const PREVIEW_WIDTH = 480;
 +const CLOSE_MS = 150;
 +const UNDO_MS = 6000;
 +const MAX_CLOSED_TABS = 25;
@@ -18554,89 +19801,6 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +const SWIPE_RESISTANCE = 0.2;
 +// Upper limit to keep the preview over a tab that takes long to show.
 +const SWITCH_TIMEOUT_MS = 1500;
-+
-+/**
-+ * Pictures of the pages: tab -> {canvas, url}.
-+ */
-+const Previews = {
-+  _cache: new WeakMap(),
-+
-+  get(tab) {
-+    return this._cache.get(tab)?.canvas ?? null;
-+  },
-+
-+  /**
-+   * Whether the stored picture shows the page that is open in the tab.
-+   *
-+   * @param {MozTabbrowserTab} tab
-+   * @returns {boolean}
-+   */
-+  isCurrent(tab) {
-+    return (
-+      this._cache.get(tab)?.url == tab.linkedBrowser?.currentURI?.spec &&
-+      !tab.selected
-+    );
-+  },
-+
-+  async capture(tab) {
-+    let win = tab.documentGlobal;
-+    let browser = tab.linkedBrowser;
-+    if (!tab.linkedPanel || !browser?.browsingContext) {
-+      // Not loaded yet since the start.
-+      return null;
-+    }
-+    let url = browser.currentURI.spec;
-+    let area = win.document
-+      .getElementById("tabbrowser-tabbox")
-+      .getBoundingClientRect();
-+    let canvas = createElement(win.document, "canvas", "phone-preview");
-+    canvas.width = PREVIEW_WIDTH;
-+    canvas.height = Math.round((PREVIEW_WIDTH * area.height) / area.width);
-+    try {
-+      if (
-+        (await lazy.PageThumbs.captureTabPreviewThumbnail(browser, canvas)) ===
-+        false
-+      ) {
-+        return null;
-+      }
-+    } catch (ex) {
-+      // The page went away.
-+      return null;
-+    }
-+    this._cache.set(tab, { canvas, url });
-+    return canvas;
-+  },
-+
-+  /**
-+   * Copies the picture of a tab, since a canvas can only be in one place.
-+   *
-+   * @param {MozTabbrowserTab} tab
-+   * @returns {Element|null}
-+   */
-+  copy(tab) {
-+    let source = this.get(tab);
-+    if (!source) {
-+      return null;
-+    }
-+    let canvas = createElement(source.ownerDocument, "canvas", "phone-preview");
-+    canvas.width = source.width;
-+    canvas.height = source.height;
-+    canvas.getContext("2d").drawImage(source, 0, 0);
-+    return canvas;
-+  },
-+};
-+
-+function tabIcon(doc, tab) {
-+  let icon = createIcon(
-+    doc,
-+    tab.getAttribute("image") || DEFAULT_FAVICON,
-+    "phone-favicon"
-+  );
-+  icon.addEventListener("error", () => (icon.src = DEFAULT_FAVICON), {
-+    once: true,
-+  });
-+  return icon;
-+}
 +
 +class Overview {
 +  constructor(win) {
@@ -18828,7 +19992,7 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +        doc,
 +        "div",
 +        "phone-card-header",
-+        tabIcon(doc, tab),
++        PhonePreviews.tabIcon(doc, tab),
 +        title,
 +        close
 +      ),
@@ -18921,12 +20085,12 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +  setPicture(tab) {
 +    let picture = this.cards.get(tab)?.querySelector(".phone-card-picture");
 +    picture?.replaceChildren(
-+      Previews.copy(tab) ?? tabIcon(this.doc, tab)
++      PhonePreviews.copy(tab) ?? PhonePreviews.tabIcon(this.doc, tab)
 +    );
 +  }
 +
 +  async refreshPreview(tab) {
-+    if (!Previews.isCurrent(tab) && (await Previews.capture(tab))) {
++    if (!PhonePreviews.isCurrent(tab) && (await PhonePreviews.capture(tab))) {
 +      this.setPicture(tab);
 +    }
 +  }
@@ -19273,25 +20437,16 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +      }
 +      let page = createElement(this.doc, "div", "phone-swipe-page");
 +      let show = () =>
-+        page.replaceChildren(
-+          Previews.copy(tab) ??
-+            createElement(
-+              this.doc,
-+              "div",
-+              "phone-swipe-label",
-+              tabIcon(this.doc, tab),
-+              createElement(this.doc, "span", "", tab.label)
-+            )
-+        );
++        page.replaceChildren(PhonePreviews.pictureOrLabel(this.doc, tab));
 +      show();
-+      if (!Previews.isCurrent(tab)) {
-+        Previews.capture(tab).then(canvas => canvas && show());
++      if (!PhonePreviews.isCurrent(tab)) {
++        PhonePreviews.capture(tab).then(canvas => canvas && show());
 +      }
 +      swipe[side] = { tab, page };
 +      this.layer.append(page);
 +    }
 +    // For the way back, and for the overview.
-+    Previews.capture(gBrowser.selectedTab);
++    PhonePreviews.capture(gBrowser.selectedTab);
 +    this.doc.body.append(this.layer);
 +  }
 +
@@ -19364,6 +20519,8 @@ index 0000000000000000000000000000000000000000..e03d6269ed7805bc1e9814de148a3078
 +
 +  init(win) {
 +    if (lazy.PhoneLayout.isActive() && win.toolbar.visible) {
++      PhoneBack.init(win);
++      PhonePreviews.init(win);
 +      new AddressBarSwipe(win);
 +    }
 +  },
@@ -19403,19 +20560,22 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
        this.hide();
      } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..656f99edf72ea68992387d43e64033aaefdbe800 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..8a84a8ab96230ed5e29e175403662e649191c3bf 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,15 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,18 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
 +    "PhoneAutohide.sys.mjs",
++    "PhoneBack.sys.mjs",
 +    "PhoneBookmark.sys.mjs",
 +    "PhoneCover.sys.mjs",
++    "PhoneDownloads.sys.mjs",
 +    "PhoneFilePicker.sys.mjs",
 +    "PhoneLayout.sys.mjs",
 +    "PhoneMenu.sys.mjs",
++    "PhonePreviews.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
 +    "PhoneSwipeHistory.sys.mjs",
 +    "PhoneTabs.sys.mjs",
@@ -19592,6 +20752,21 @@ index 0000000000000000000000000000000000000000..621246f5cdd1647634e87a3acaf061d8
 +    }
 +  });
 +});
+diff --git a/browser/components/downloads/DownloadsCommon.sys.mjs b/browser/components/downloads/DownloadsCommon.sys.mjs
+index a29e00aba8172765274e22bcfcc3eda93c578a2c..c75dc651f5cf84d094950399312381ff257dad4e 100644
+--- a/browser/components/downloads/DownloadsCommon.sys.mjs
++++ b/browser/components/downloads/DownloadsCommon.sys.mjs
+@@ -1000,6 +1000,10 @@ DownloadsDataCtor.prototype = {
+    *        false - only show an indicator notification.
+    */
+   _notifyDownloadEvent(aType, { openDownloadsListOnStart = true } = {}) {
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      // PhoneDownloads shows messages.
++      return;
++    }
+     DownloadsCommon.log(
+       "Attempting to notify that a new download has started or finished."
+     );
 diff --git a/browser/components/extensions/ExtensionPopups.sys.mjs b/browser/components/extensions/ExtensionPopups.sys.mjs
 index 71bbfb4be0bf9cf0dd7895dba779f30e72cf688a..167d1f443abc24f6b4deeaa3df17bc8a1254ce54 100644
 --- a/browser/components/extensions/ExtensionPopups.sys.mjs
@@ -20079,10 +21254,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0c3c3c3dd6981accc4e059cd7e956c13e7eaf3c
+index 0000000000000000000000000000000000000000..f6e3096325a57c29123d0880e3063425d5a213b0
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1263 @@
+@@ -0,0 +1,1341 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -20835,6 +22010,84 @@ index 0000000000000000000000000000000000000000..d0c3c3c3dd6981accc4e059cd7e956c1
 +    }
 +  }
 +
++  /* Going back is a swipe or in the menu. */
++  #back-button {
++    display: none;
++  }
++
++  /* The downloads are in the menu, and messages tell about new ones. */
++  #downloads-button {
++    display: none;
++  }
++
++  .phone-download {
++    margin-block-end: 3px;
++    background: var(--phone-row-background);
++    border-radius: 3px;
++  }
++
++  .phone-download-main {
++    display: flex;
++    align-items: center;
++    gap: 14px;
++    min-height: 64px;
++    padding-inline-start: 14px;
++
++    > button {
++      flex: none;
++      width: 48px;
++      height: 56px;
++    }
++
++    &[unavailable] {
++      > .phone-icon,
++      .phone-row-label {
++        opacity: 0.5;
++      }
++    }
++
++    progress {
++      appearance: none;
++      width: 100%;
++      height: 4px;
++      margin-block-start: 6px;
++      border: none;
++      border-radius: 2px;
++      overflow: hidden;
++      background: var(--phone-pill-background);
++
++      &::-moz-progress-bar {
++        background: var(--phone-accent);
++      }
++    }
++  }
++
++  .phone-download-actions {
++    padding: 0 14px 8px;
++  }
++
++  #phone-downloads-clear[disabled] {
++    visibility: hidden;
++  }
++
++  #phone-downloads-clear[confirm] {
++    color: #ff6a75;
++  }
++
++  #tabbrowser-tabbox {
++    position: relative;
++  }
++
++  /* Over a page that is not painted yet. */
++  #phone-tab-placeholder {
++    position: absolute;
++    inset: 0;
++    z-index: 2;
++    overflow: hidden;
++    background: light-dark(#f0f0f4, #1c1b1f);
++    color: light-dark(#15141a, #fbfbfe);
++  }
++
 +  /* The file picker. */
 +  .phone-overlay .phone-files-confirm {
 +    width: auto;
@@ -21461,6 +22714,28 @@ index dc8fe69c06ba5503ca4c6dcc772909705ea1f7fe..602a277ef09d93b12cbe26e936762f6b
        preventDefaultResult == PreventDefaultResult::No;
  #endif
    // Assuming that contextmenuOpen=true here means a context menu was opened, it
+diff --git a/layout/base/nsPresContext.cpp b/layout/base/nsPresContext.cpp
+index 14fd8e04d54d61d4103a2edea99416aa1cd84dae..c8efc0d0df4bf7148130c4751a3583724967da90 100644
+--- a/layout/base/nsPresContext.cpp
++++ b/layout/base/nsPresContext.cpp
+@@ -7,7 +7,7 @@
+ #include "nsPresContext.h"
+ 
+ #include "nsPresContextInlines.h"
+-#if defined(MOZ_WIDGET_ANDROID)
++#if defined(MOZ_WIDGET_ANDROID) || defined(MOZ_WIDGET_GTK)
+ #  include "mozilla/AsyncEventDispatcher.h"
+ #endif
+ #include "COLRFonts.h"
+@@ -2779,7 +2779,7 @@ void nsPresContext::NotifyContentfulPaint() {
+   }
+ 
+   if (!mHadNonTickContentfulPaint) {
+-#ifdef MOZ_WIDGET_ANDROID
++#if defined(MOZ_WIDGET_ANDROID) || defined(MOZ_WIDGET_GTK)
+     (new AsyncEventDispatcher(mDocument, u"MozFirstContentfulPaint"_ns,
+                               CanBubble::eYes, ChromeOnlyDispatch::eYes))
+         ->PostDOMEvent();
 diff --git a/layout/xul/nsMenuPopupFrame.cpp b/layout/xul/nsMenuPopupFrame.cpp
 index 48257a264ee0a5e42bcbbe2f37c26d6ec91aa32d..ea0608b4d6228d4e5cc64ca527c425b6d153f84a 100644
 --- a/layout/xul/nsMenuPopupFrame.cpp
@@ -21484,7 +22759,7 @@ index 48257a264ee0a5e42bcbbe2f37c26d6ec91aa32d..ea0608b4d6228d4e5cc64ca527c425b6
      }
    } else {
 diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
-index 78cadd5a68082a41a3346790395c2ef39fa30b0e..e6880a510a5a02758aca5453360dbf4f175d0c58 100644
+index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cccd68ce83 100644
 --- a/modules/libpref/init/StaticPrefList.yaml
 +++ b/modules/libpref/init/StaticPrefList.yaml
 @@ -716,6 +716,13 @@
@@ -21529,7 +22804,21 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..e6880a510a5a02758aca5453360dbf4f
  # [Windows] Whether registry FontSubstitutes entries are used unconditionally,
  # or only if the original font is not available.
  #if defined(XP_WIN)
-@@ -21570,6 +21591,28 @@
+@@ -16027,6 +16048,13 @@
+   value: false
+   mirror: always
+ 
++# Whether to keep the names of a large /etc/hosts in memory, instead of having
++# the C library read the file for every lookup. Linux only.
++- name: network.dns.index-large-hosts-file
++  type: bool
++  value: false
++  mirror: once
++
+ - name: network.dns.disablePrefetchFromHTTPS
+   type: bool
+   value: false
+@@ -21570,6 +21598,28 @@
    value: true
    mirror: always
  
@@ -21558,7 +22847,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..e6880a510a5a02758aca5453360dbf4f
  #ifdef MOZ_WAYLAND
  - name: widget.wayland.fractional-scale.enabled
    type: bool
-@@ -21614,12 +21657,28 @@
+@@ -21614,12 +21664,28 @@
    value: true
    mirror: once
  

@@ -163,6 +163,12 @@ repository, and a few hours.
    `./deploy.sh` without `--no-device` also copies the staged build to `~/ffsfos` on a phone reachable as
    `sailfish.usb`, for quick tests without installing the RPM.
 
+For a release, let the compiler use the profile data of Mozilla's own Linux build. This takes longer and starts
+clearly faster. Use the same variables for `./deploy.sh`:
+
+   ./fetch-pgo.sh ../pgo
+   SFOS_OBJDIR=obj-pgo SFOS_PGO=$PWD/../pgo MOZCONFIG=$PWD/mozconfig-sfos ./mach build   (in the Firefox folder)
+
 After changing only front-end files (CSS, JS), `./mach build faster` is enough. Start the dev copy with
 `~/ffsfos/dev-run.sh` (copied there by `deploy.sh`): like the RPM launcher it passes `-purgecaches` when
 `omni.ja` changed, because the startup cache is not invalidated by such builds.

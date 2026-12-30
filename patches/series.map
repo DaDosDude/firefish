@@ -50,6 +50,7 @@
 0006-fenix-style-ui.patch gfx/layers/apz/*
 0006-fenix-style-ui.patch layout/xul/*
 0006-fenix-style-ui.patch modules/libpref/init/StaticPrefList.yaml
+0006-fenix-style-ui.patch layout/base/nsPresContext.cpp
 0006-fenix-style-ui.patch toolkit/themes/*
 0006-fenix-style-ui.patch browser/branding/unofficial/*
 0006-fenix-style-ui.patch devtools/client/themes/images/*
@@ -57,3 +58,6 @@
 0009-cubeb-pulse-optional-no-restore-id.patch third_party/rust/cubeb-pulse/*
 
 0010-egl-plain-swap-buffers-for-hybris.patch gfx/gl/GLContextProviderEGL.cpp
+
+0011-hosts-file-index-and-faster-start.patch netwerk/dns/*
+0011-hosts-file-index-and-faster-start.patch toolkit/profile/nsProfileLock.cpp

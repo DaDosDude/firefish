@@ -9,11 +9,16 @@
  * that name), which the sandboxed Firefox launcher calls on every start: a second launch hands its URL
  * to the running Firefox and exits, so the existing window must be raised by the setgid
  * firefox-sfos-gpu-raise (FFSFOS_RAISE_CMD overrides it, for testing).
+ *
+ * OpenFile(s) on the same name opens a downloaded file in the app for its type (called by openfile.c).
  */
 #include <dbus/dbus.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -53,6 +58,28 @@ static void raise_window(void) {
   }
 }
 
+/* The caller is sandboxed: only regular files in the home folder, and nothing that starts a program. */
+static int open_file(const char* path) {
+  const char* cmd = getenv("FFSFOS_OPENFILE_CMD");
+  const char* home = getenv("HOME");
+  char real[PATH_MAX];
+  struct stat st;
+  if (!cmd) cmd = "/usr/bin/xdg-open";
+  if (!home || path[0] != '/' || !realpath(path, real)) return 0;
+  size_t n = strlen(home);
+  if (strncmp(real, home, n) || real[n] != '/' || strstr(real + n, "/.")) return 0;
+  if (stat(real, &st) || !S_ISREG(st.st_mode) || (st.st_mode & 0111)) return 0;
+  const char* dot = strrchr(real, '.');
+  if (dot && (!strcasecmp(dot, ".desktop") || !strcasecmp(dot, ".service"))) return 0;
+  pid_t pid = fork();
+  if (pid == 0) {
+    setsid();
+    execl(cmd, cmd, real, (char*)NULL);
+    _exit(127);
+  }
+  return pid > 0;
+}
+
 static DBusHandlerResult handle(DBusConnection* c, DBusMessage* m, void* d) {
   if (dbus_message_get_type(m) == DBUS_MESSAGE_TYPE_METHOD_CALL &&
       dbus_message_has_interface(m, RAISE_NAME) &&
@@ -64,6 +91,20 @@ static DBusHandlerResult handle(DBusConnection* c, DBusMessage* m, void* d) {
       dbus_connection_send(c, r, NULL);
       dbus_message_unref(r);
     }
+    return DBUS_HANDLER_RESULT_HANDLED;
+  }
+  if (dbus_message_get_type(m) == DBUS_MESSAGE_TYPE_METHOD_CALL &&
+      dbus_message_has_interface(m, RAISE_NAME) &&
+      dbus_message_has_member(m, "OpenFile")) {
+    const char* path = NULL;
+    last = time(NULL);
+    int ok = dbus_message_get_args(m, NULL, DBUS_TYPE_STRING, &path, DBUS_TYPE_INVALID) &&
+             open_file(path);
+    DBusMessage* r = ok ? dbus_message_new_method_return(m)
+                        : dbus_message_new_error(m, RAISE_NAME ".Error.NotOpened",
+                                                 "The file cannot be opened");
+    dbus_connection_send(c, r, NULL);
+    dbus_message_unref(r);
     return DBUS_HANDLER_RESULT_HANDLED;
   }
   if (dbus_message_get_type(m) != DBUS_MESSAGE_TYPE_METHOD_CALL ||

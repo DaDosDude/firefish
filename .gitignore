@@ -1,5 +1,7 @@
 sysroot/
 obj-sfos/
+obj-pgo/
+rpm/open-file
 stage/
 out/
 rpmwork/
