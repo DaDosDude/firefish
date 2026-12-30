@@ -20,7 +20,9 @@ pref("dom.meta-viewport.enabled", true);
 pref("browser.link.open_newwindow", 3);
 pref("browser.link.open_newwindow.restriction", 0);
 pref("widget.transparent-windows", false);
-pref("browser.phone-layout.bottom-toolbar", true);
+pref("browser.phone-layout.bottom-toolbar", false);
+// The one-row toolbar has no room for it: the app menu gets an Extensions entry instead.
+pref("extensions.unifiedExtensions.button.always_visible", false);
 // The card in the home screen switcher shows a tab grid and a new tab button (needs lipstick).
 pref("browser.window.phone-layout.cover", true);
 // Scrolling down hides the bottom toolbox in landscape, where it takes too much of the height.

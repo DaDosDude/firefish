@@ -1342,10 +1342,10 @@ index f20540f39689aa7ab926805d609ea532d1863ce4..7d3567b787dfe319d6c04e9a72d67828
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..adbdac35d5477ee47223e9dc232ca0cf6002bc8f
+index 0000000000000000000000000000000000000000..84aed95932fae6e9c90f031c3ba353cd88f3592f
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,430 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1718,6 +1718,61 @@ index 0000000000000000000000000000000000000000..adbdac35d5477ee47223e9dc232ca0cf
 +      margin-block-end: 3px;
 +      border-radius: 2px;
 +      background: color-mix(in srgb, currentColor 50%, transparent);
++    }
++  }
++}
++
++/* Toolbar at the top: a single row like Firefox for Android, with the address
++ * bar between the back button and the tab counter. The address bar gets the
++ * whole row while it is being edited. */
++@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++  #nav-bar {
++    flex-wrap: nowrap;
++    align-items: center;
++    padding-inline: var(--space-xsmall);
++  }
++
++  #urlbar-container {
++    order: 0;
++    flex: 1 1 0;
++  }
++
++  #nav-bar-customization-target > toolbarbutton,
++  #PanelUI-button {
++    flex: 0 0 auto;
++    min-width: 40px;
++  }
++
++  #new-tab-button,
++  #back-button[disabled],
++  #star-button-box {
++    display: none;
++  }
++
++  #nav-bar:has(#urlbar[focused]) > #nav-bar-customization-target > toolbarbutton,
++  #nav-bar:has(#urlbar[focused]) > #PanelUI-button {
++    display: none;
++  }
++
++  #alltabs-button {
++    > .toolbarbutton-badge-stack,
++    > .toolbarbutton-icon {
++      visibility: hidden;
++    }
++
++    &[tabcount]::after {
++      inset: 0;
++      margin: auto;
++      width: 22px;
++      height: 22px;
++      min-width: 0;
++      padding: 0;
++      line-height: 18px;
++      font-size: 12px;
++      border: 2px solid currentColor;
++      border-radius: 5px;
++      background: none;
++      color: inherit;
 +    }
 +  }
 +}
