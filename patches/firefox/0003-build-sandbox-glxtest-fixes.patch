@@ -1,18 +1,23 @@
 diff --git a/browser/app/nsBrowserApp.cpp b/browser/app/nsBrowserApp.cpp
-index 1fbef26996fe5d0ede2528a76b0eef46aee99841..304e8a3f5ef5fe34d6fece93e2f3539c56b7fc90 100644
+index 1fbef26996fe5d0ede2528a76b0eef46aee99841..da5ec8e4edcc9abdf387c0f1cc2aacb0d55a9032 100644
 --- a/browser/app/nsBrowserApp.cpp
 +++ b/browser/app/nsBrowserApp.cpp
-@@ -104,6 +104,15 @@ using namespace mozilla;
+@@ -104,6 +104,20 @@ using namespace mozilla;
  
  #define kDesktopFolder "browser"
  
 +#if defined(__linux__) && defined(__aarch64__)
-+// libhybris' Android linker implements __tls_get_addr by reading the word at
-+// TPIDR_EL0 + 0x10 as a pointer and crashes when it is non-zero. That word is
-+// the first static TLS slot of the executable, so keep it a permanently zero
-+// placeholder (it must be the first TLS variable of this executable).
-+extern "C" __attribute__((used)) thread_local uintptr_t gHybrisTlsGuard;
-+thread_local uintptr_t gHybrisTlsGuard = 0;
++// Android keeps slots of its C library in the first 64 bytes after TPIDR_EL0,
++// where the static TLS of the executable starts (at 0x10). The graphics driver,
++// loaded through libhybris, writes to them, and libhybris' Android linker
++// implements __tls_get_addr by reading the word at 0x10 as a pointer and crashes
++// when it is non-zero. So keep the slots free with a zero placeholder. It must
++// be the first TLS variable of this executable: deploy.sh checks that, since
++// link-time optimization can remove or move it.
++extern "C" {
++__attribute__((used, retain)) alignas(16) thread_local uintptr_t
++    gHybrisTlsGuard[6] = {};
++}
 +#endif
 +
  // Only `Output` below cares about this, and only on Windows, where it decides

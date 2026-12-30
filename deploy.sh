@@ -6,6 +6,11 @@ cd "$(dirname "$0")"
 export MOZCONFIG=$PWD/mozconfig-sfos
 (cd $FX && ./mach package >/dev/null)
 rm -rf stage && mkdir stage && tar -C stage -xf ${SFOS_OBJDIR:-obj-sfos}/dist/firefox-*.tar.xz
+# The graphics driver overwrites the first TLS variables of the program (see nsBrowserApp.cpp): the app crashes
+# at the start when the placeholder is missing or not the first one. Only visible with the GPU, not headless.
+~/.mozbuild/clang/bin/llvm-readelf -sW ${SFOS_OBJDIR:-obj-sfos}/dist/bin/firefox |
+  grep -Eq '^ *[0-9]+: 0+ +48 TLS .* gHybrisTlsGuard$' ||
+  { echo "error: gHybrisTlsGuard is not the first TLS variable of the firefox binary" >&2; exit 1; }
 mkdir stage/firefox/sfoslib
 T=sysroot/target/usr/lib64
 for l in libgtk-3 libgdk-3 libepoxy libatk-1.0 libatk-bridge-2.0 libatspi libgdk_pixbuf-2.0; do cp -a $T/$l.so* stage/firefox/sfoslib/; done
