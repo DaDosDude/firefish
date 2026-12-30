@@ -220,10 +220,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a7568634e
+index 0000000000000000000000000000000000000000..999d9a8db2563990ff0468732d5141b0582296ef
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,262 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -256,7 +256,7 @@ index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a
 +  _settledAt = 0;
 +
 +  // The touch that may become or is a pull or a sideways swipe:
-+  // {x, y, time, canPull, canSwipe, active: null|"pull"|"swipe", dx}.
++  // {x, y, time, canPull, swipes, active: null|"pull"|"swipe", dx}.
 +  _pull = null;
 +
 +  handleEvent(event) {
@@ -296,15 +296,14 @@ index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a
 +        if (
 +          event.touches.length == 1 &&
 +          !event.defaultPrevented &&
-+          win.visualViewport.scale <= 1.01 &&
 +          !this.document.fullscreenElement
 +        ) {
 +          let { screenX: x, screenY: y } = event.touches[0];
 +          let canPull = this._canPull(event, win);
-+          let canSwipe = this._canSwipe(event, win);
-+          if (canPull || canSwipe) {
++          let swipes = this._possibleSwipes(event, win);
++          if (canPull || swipes.back || swipes.forward) {
 +            let time = Date.now();
-+            this._pull = { x, y, time, canPull, canSwipe, active: null, dx: 0 };
++            this._pull = { x, y, time, canPull, swipes, active: null, dx: 0 };
 +          }
 +        }
 +        break;
@@ -338,9 +337,8 @@ index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a
 +          ) {
 +            pull.active = "pull";
 +          } else if (
-+            pull.canSwipe &&
-+            Math.abs(dx) > 1.5 * Math.abs(dy) &&
-+            this._atEdge(win, dx)
++            pull.swipes[dx > 0 ? "back" : "forward"] &&
++            Math.abs(dx) > 1.5 * Math.abs(dy)
 +          ) {
 +            pull.active = "swipe";
 +          } else {
@@ -416,13 +414,21 @@ index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a
 +    return true;
 +  }
 +
-+  // Whether nothing in the page would use a sideways swipe itself. The page as a
-+  // whole may be wider than the window: see _atEdge.
-+  _canSwipe(event, win) {
++  // The sideways swipes that nothing in the page would use itself. Content that
++  // scrolls sideways, or a zoomed page, leaves them when it is at its edge.
++  _possibleSwipes(event, win) {
 +    let doc = this.document;
++    let { visualViewport } = win;
++    let none = { back: false, forward: false };
++    let back = visualViewport.pageLeft - win.scrollMinX < 1;
++    let forward =
++      doc.documentElement.scrollWidth -
++        visualViewport.pageLeft -
++        visualViewport.width <
++      EDGE_TOLERANCE;
 +    for (
 +      let node = event.composedTarget;
-+      node;
++      node && (back || forward);
 +      node = node.flattenedTreeParentNode
 +    ) {
 +      if (!win.Element.isInstance(node)) {
@@ -435,27 +441,23 @@ index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a
 +      let isRoot = node == doc.documentElement || node == doc.body;
 +      let scrolls =
 +        !isRoot &&
-+        node.scrollWidth > node.clientWidth &&
++        node.scrollLeftMax > node.scrollLeftMin &&
 +        /auto|scroll/.test(style.overflowX);
 +      if (
-+        scrolls ||
 +        !/auto|manipulation|pan-x/.test(style.touchAction) ||
-+        (isRoot && style.overscrollBehaviorX != "auto") ||
++        ((isRoot || scrolls) && style.overscrollBehaviorX != "auto") ||
 +        node.matches(
 +          "input[type=range], audio, video, [role=slider], [draggable=true]"
 +        )
 +      ) {
-+        return false;
++        return none;
++      }
++      if (scrolls) {
++        back &&= node.scrollLeft - node.scrollLeftMin < 1;
++        forward &&= node.scrollLeftMax - node.scrollLeft < 1;
 +      }
 +    }
-+    return true;
-+  }
-+
-+  // Whether the page cannot scroll further in the direction of a swipe.
-+  _atEdge(win, dx) {
-+    return dx > 0
-+      ? win.scrollX - win.scrollMinX < 1
-+      : win.scrollMaxX - win.scrollX < EDGE_TOLERANCE;
++    return { back, forward };
 +  }
 +
 +  _cancelPull() {
