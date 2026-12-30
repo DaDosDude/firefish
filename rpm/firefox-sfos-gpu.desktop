@@ -1,15 +1,15 @@
 [Desktop Entry]
 Type=Application
-Name=Firefox
-Exec=/usr/bin/firefox-sfos %U
+Name=Firefox GPU
+Exec=/usr/bin/firefox-sfos-gpu %U
 Comment=Web browser
 Categories=Network;WebBrowser;
 MimeType=text/html;application/xhtml+xml;application/xml;text/xml;x-scheme-handler/http;x-scheme-handler/https;
-Icon=firefox-sfos
+Icon=firefox-sfos-gpu
 X-Nemo-Single-Instance=no
 X-Nemo-Application-Type=no-invoker
 
 [X-Sailjail]
-OrganizationName=nl.readefries
-ApplicationName=firefox-sfos
-Permissions=Internet;Audio;Camera;Microphone;Location;UserDirs;RemovableMedia;MediaIndexing;FirefoxSfos
+OrganizationName=io.github.dadosdude
+ApplicationName=firefox-sfos-gpu
+Permissions=Internet;Audio;Camera;Microphone;Location;UserDirs;RemovableMedia;MediaIndexing;FirefoxSfosGpu

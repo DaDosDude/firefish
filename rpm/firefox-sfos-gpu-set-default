@@ -1,7 +1,7 @@
 #!/bin/sh
 # Make Firefox the handler for web links from other apps (run as the user).
-#   firefox-sfos-set-default          install
-#   firefox-sfos-set-default --undo   revert
+#   firefox-sfos-gpu-set-default          install
+#   firefox-sfos-gpu-set-default --undo   revert
 set -e
 dir="$HOME/.local/share/dbus-1/services"
 names="org.sailfishos.browser org.sailfishos.browser.ui"
@@ -20,10 +20,10 @@ if [ "$1" = "--undo" ]; then
 fi
 mkdir -p "$dir"
 for n in $names; do
-  printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/firefox-sfos-openurl\n' "$n" > "$dir/$n.service"
+  printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/firefox-sfos-gpu-openurl\n' "$n" > "$dir/$n.service"
 done
 for m in x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml; do
-  lca-tool --setmimedefault "$m" firefox-sfos
+  lca-tool --setmimedefault "$m" firefox-sfos-gpu
 done
 reload
 echo "Done. Sailfish Browser keeps owning the D-Bus names while it runs: log out or reboot"

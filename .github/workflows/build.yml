@@ -165,7 +165,7 @@ jobs:
             | xargs -r -n1 gh cache delete || true
       - run: ./deploy.sh --no-device && PE=docker ./build-rpm.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: firefox-sfos-rpm, path: out/*.rpm}
+        with: {name: firefox-sfos-gpu-rpm, path: out/*.rpm}
       - name: Publish nightly
         if: inputs.publish || github.event.workflow_run.event == 'schedule'
         env:

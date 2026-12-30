@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=nl.readefries.FirefoxSfos
-Exec=/usr/bin/firefox-sfos-openurl --raise

@@ -2,7 +2,7 @@
  * Asks lipstick to raise the Firefox window, like mapplauncherd's single-instance does for stock apps.
  * Lipstick (WindowModel.raiseProcessWindow) only accepts callers whose process group is
  * "privileged", so this binary is installed setgid privileged. It does nothing else, takes no
- * arguments and ignores its environment. Started by firefox-sfos-openurl.
+ * arguments and ignores its environment. Started by firefox-sfos-gpu-openurl.
  */
 #include <dbus/dbus.h>
 #include <stdio.h>
@@ -18,7 +18,7 @@ int main(void) {
   if (!dbus_bus_register(c, NULL)) return 1;
   DBusMessage* m = dbus_message_new_method_call("org.nemomobile.lipstick", "/WindowModel",
                                                 "local.Lipstick.WindowModel", "raiseProcessWindow");
-  const char* bin = "/opt/firefox-sfos/firefox";
+  const char* bin = "/opt/firefox-sfos-gpu/firefox";
   dbus_message_append_args(m, DBUS_TYPE_STRING, &bin, DBUS_TYPE_INVALID);
   DBusMessage* r = dbus_connection_send_with_reply_and_block(c, m, 2000, NULL);
   if (r) dbus_message_unref(r);

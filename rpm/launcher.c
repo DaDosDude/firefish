@@ -7,7 +7,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define D "/opt/firefox-sfos"
+#define D "/opt/firefox-sfos-gpu"
+#define APPDIR "io.github.dadosdude/firefox-sfos-gpu"
+
+static void mkdirs(const char* path) {
+  char p[512];
+  snprintf(p, sizeof p, "%s", path);
+  for (char* c = p + 1; *c; c++) {
+    if (*c == '/') {
+      *c = 0;
+      mkdir(p, 0700);
+      *c = '/';
+    }
+  }
+  mkdir(p, 0700);
+}
 
 /* Lipstick only raises a window on request of a process in the privileged group, which a sandboxed
  * Firefox is not: ask the openurl helper (rpm/openurl.c) to do it, as single-instance does for stock apps. The call waits for the reply:
@@ -21,8 +35,8 @@ static void raise_existing_window(void) {
     return;
   }
   dbus_connection_set_exit_on_disconnect(c, 0);
-  DBusMessage* m = dbus_message_new_method_call("nl.readefries.FirefoxSfos", "/",
-                                                "nl.readefries.FirefoxSfos", "Raise");
+  DBusMessage* m = dbus_message_new_method_call("io.github.dadosdude.FirefoxSfosGpu", "/",
+                                                "io.github.dadosdude.FirefoxSfosGpu", "Raise");
   /* Wait for the reply: the helper is D-Bus activated and a closing connection may drop the call. */
   DBusMessage* r = m ? dbus_connection_send_with_reply_and_block(c, m, 2000, &err) : NULL;
   if (!r) fprintf(stderr, "raise: %s\n", dbus_error_is_set(&err) ? err.message : "failed");
@@ -43,9 +57,11 @@ int main(int argc, char** argv) {
   }
   setenv("LD_LIBRARY_PATH", D "/sfoslib:" D, 1);
   setenv("WAYLAND_DISPLAY", "/run/display/wayland-0", 0);
-  /* Matches the dbus-user.own rule in FirefoxSfos.permission. */
-  setenv("MOZ_DBUS_APP_NAME", "firefox_sfos", 1);
+  /* Matches the dbus-user.own rule in FirefoxSfosGpu.permission. */
+  setenv("MOZ_DBUS_APP_NAME", "firefox_sfos_gpu", 1);
   setenv("GDK_BACKEND", "wayland", 1);
+  /* libhybris must use its Wayland window system, or eglCreateWindowSurface asserts. */
+  setenv("EGL_PLATFORM", "wayland", 1);
   setenv("MOZ_ENABLE_WAYLAND", "1", 1);
   /* keep the default stream-restore key so the hardware volume keys reach Firefox audio */
   setenv("CUBEB_PULSE_NO_STREAM_RESTORE_ID", "1", 1);
@@ -56,14 +72,17 @@ int main(int argc, char** argv) {
   snprintf(buf, sizeof buf, "unix:path=%s/dbus/user_bus_socket", run);
   setenv("DBUS_SESSION_BUS_ADDRESS", buf, 0);
 
-  const char* cache = getenv("XDG_CACHE_HOME");
   const char* home = getenv("HOME");
-  if (cache || home) {
-    if (cache) {
-      snprintf(buf, sizeof buf, "%s/firefox-sfos.log", cache);
-    } else {
-      snprintf(buf, sizeof buf, "%s/.cache/firefox-sfos.log", home);
-    }
+  if (!home) home = "/tmp";
+  /* Own profile, separate from any other Firefox. sailjail creates and whitelists APPDIR; the mkdirs
+   * are for runs outside the sandbox. */
+  char profile[512], cachedir[512];
+  snprintf(profile, sizeof profile, "%s/.config/" APPDIR "/profile", home);
+  snprintf(cachedir, sizeof cachedir, "%s/.cache/" APPDIR, home);
+  mkdirs(profile);
+  mkdirs(cachedir);
+  {
+    snprintf(buf, sizeof buf, "%s/firefox-sfos-gpu.log", cachedir);
     /* Append: a second launch (which hands over to the running Firefox) must not truncate its log. */
     int fd = open(buf, O_WRONLY | O_CREAT | O_APPEND, 0600);
     struct stat ls;
@@ -87,9 +106,8 @@ int main(int argc, char** argv) {
     char want[160], have[160] = "";
     snprintf(want, sizeof want, "%ld.%ld.%ld.%ld", (long)st1.st_mtime, (long)st1.st_size,
              (long)st2.st_mtime, (long)st2.st_size);
-    char stamp[512];
-    /* ~/.cache/mozilla is the cache directory the sailjail permission whitelists. */
-    snprintf(stamp, sizeof stamp, "%s/.cache/mozilla/omni-stamp", home ? home : "/tmp");
+    char stamp[600];
+    snprintf(stamp, sizeof stamp, "%s/omni-stamp", cachedir);
     FILE* f = fopen(stamp, "r");
     if (f) {
       if (!fgets(have, sizeof have, f)) have[0] = 0;
@@ -105,11 +123,13 @@ int main(int argc, char** argv) {
     }
   }
 
-  char* args[argc + 4];
+  char* args[argc + 6];
   int n = 0;
   args[n++] = D "/firefox";
   args[n++] = "--name";
-  args[n++] = "firefox-sfos";
+  args[n++] = "firefox-sfos-gpu";
+  args[n++] = "--profile";
+  args[n++] = profile;
   if (purge) args[n++] = "-purgecaches";
   for (int i = 1; i < argc; i++) {
     args[n++] = argv[i];

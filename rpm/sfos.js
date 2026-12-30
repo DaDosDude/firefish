@@ -8,8 +8,10 @@ pref("widget.gtk.overlay-scrollbars.enabled", true);
 pref("browser.startup.homepage", "about:home");
 pref("browser.newtabpage.enabled", true);
 pref("browser.window.phone-layout", true);
-// Hardware WebRender initialises but presents a black window via libhybris EGL.
-pref("gfx.webrender.software", true);
+// Hardware WebRender via libhybris EGL. eglSwapBuffersWithDamage resolves to the raw Android driver entry
+// point, which skips libhybris' Wayland posting (no buffer is ever attached: black window), so swap plainly.
+pref("gfx.webrender.software", false);
+pref("gfx.egl.swap-buffers-with-damage.enabled", false);
 pref("media.webspeech.synth.enabled", false);
 pref("browser.toolbars.bookmarks.visibility", "never");
 pref("dom.meta-viewport.enabled", true);

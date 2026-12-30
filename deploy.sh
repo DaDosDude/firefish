@@ -14,7 +14,7 @@ cp -a $T/gtk-3.0 stage/firefox/sfoslib/
 I=stage/firefox/sfoslib/gtk-3.0/3.0.0/immodules
 mkdir -p $I && cp maliit-im/out/im-maliit.so $I/
 # Cache for the RPM layout; the device dev layout gets its own below.
-maliit-im/make-cache.sh /opt/firefox-sfos > stage/firefox/sfoslib/immodules.cache
+maliit-im/make-cache.sh /opt/firefox-sfos-gpu > stage/firefox/sfoslib/immodules.cache
 mkdir -p stage/firefox/browser/defaults/preferences
 cp rpm/sfos.js stage/firefox/browser/defaults/preferences/sfos.js
 FXMAJOR=$(cut -d. -f1 "$FX"/browser/config/version.txt)

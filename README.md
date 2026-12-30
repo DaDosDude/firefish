@@ -1,3 +1,24 @@
+# Firefox for Sailfish OS, with GPU rendering
+
+An unofficial fork of [readefries/firefox-sfos](https://github.com/readefries/firefox-sfos) that turns on
+hardware-accelerated rendering. All the porting and phone-interface work is theirs.
+
+What differs:
+
+- **GPU rendering is on.** On libhybris, `eglSwapBuffersWithDamage` can resolve to the Android driver's own function, which
+  never hands the frame to the compositor, so the window stayed black. `patches/firefox/0010-*` adds the pref
+  `gfx.egl.swap-buffers-with-damage.enabled`, which `rpm/sfos.js` turns off so that plain `eglSwapBuffers` is used.
+- **It installs next to the original.** The package is `firefox-sfos-gpu`, in `/opt/firefox-sfos-gpu`, with its own profile,
+  sandbox permissions and D-Bus names.
+
+Status: experimental. The swap change was tested on a Jolla Phone (2026) with a shim library on the upstream nightly of
+2026-12-19; the package built from this repository is not tested yet. To go back to software rendering, set
+`gfx.webrender.software` to `true` in `about:config`.
+
+The rest of this README is from the original project; names and paths there refer to its `firefox-sfos` package.
+
+---
+
 # Firefox for Sailfish OS
 
 Desktop Firefox (GTK3, Wayland only) cross-compiled for aarch64 Sailfish OS, with a phone layout:

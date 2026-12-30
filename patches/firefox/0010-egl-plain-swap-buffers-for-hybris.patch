@@ -1,0 +1,26 @@
+diff --git a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
+index 70fec4302d6bbb17ddfb0dcc086d6f5071b19720..1bce1dbba673099d60ddf6ec6fe4aa7c1e3eea1d 100644
+--- a/gfx/gl/GLContextProviderEGL.cpp
++++ b/gfx/gl/GLContextProviderEGL.cpp
+@@ -515,7 +515,12 @@ bool GLContextEGL::SwapBuffers() {
+   EGLSurface surface =
+       mSurfaceOverride != EGL_NO_SURFACE ? mSurfaceOverride : mSurface;
+   if (surface) {
+-    if ((mEgl->IsExtensionSupported(
++    // libhybris may hand out the raw Android driver entry point for
++    // eglSwapBuffersWithDamage, which bypasses its Wayland buffer posting: no
++    // buffer is ever attached and the window stays black. The pref makes us use
++    // eglSwapBuffers there.
++    if (StaticPrefs::gfx_egl_swap_buffers_with_damage_enabled_AtStartup() &&
++        (mEgl->IsExtensionSupported(
+              EGLExtension::EXT_swap_buffers_with_damage) ||
+          mEgl->IsExtensionSupported(
+              EGLExtension::KHR_swap_buffers_with_damage))) {
+@@ -531,6 +536,7 @@ bool GLContextEGL::SwapBuffers() {
+       return mEgl->fSwapBuffersWithDamage(surface, rects.data(),
+                                           rects.size() / 4);
+     }
++    mDamageRegion.SetEmpty();
+     return mEgl->fSwapBuffers(surface);
+   } else {
+     return false;
