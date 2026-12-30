@@ -220,10 +220,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f810f916af2d9fa501b9cc385ca1107093976259
+index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3a55af50f
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,169 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -234,18 +234,30 @@ index 0000000000000000000000000000000000000000..f810f916af2d9fa501b9cc385ca11070
 +const MIN_SCROLLABLE = 100;
 +// Scrolling right after a resize is the page clamping to its new size.
 +const RESIZE_SETTLE_MS = 400;
++// Pull to refresh: movement (CSS px) that decides what a touch is, and the
++// time after which a resting finger is a long press.
++const PULL_SLOP = 10;
++const PULL_MAX_WAIT_MS = 450;
 +
 +/**
 + * Reports the direction of the scrolling of the top-level document of a tab
-+ * to the parent, for the phone layout's toolbox auto-hide.
++ * to the parent, for the phone layout's toolbox auto-hide, and how far the page
++ * is pulled down at its top, for pull to refresh.
 + */
 +export class PhoneScrollChild extends JSWindowActorChild {
 +  _last = "top";
 +  _ref = 0;
 +  _settledAt = 0;
 +
++  // The touch that may become or is a pull: {x, y, time, active}.
++  _pull = null;
++
 +  handleEvent(event) {
 +    let win = this.contentWindow;
++    if (win && event.type.startsWith("touch")) {
++      this._handleTouch(event, win);
++      return;
++    }
 +    if (!win || event.target != this.document) {
 +      return;
 +    }
@@ -270,6 +282,108 @@ index 0000000000000000000000000000000000000000..f810f916af2d9fa501b9cc385ca11070
 +    }
 +  }
 +
++  _handleTouch(event, win) {
++    switch (event.type) {
++      case "touchstart":
++        this._cancelPull();
++        if (
++          event.touches.length == 1 &&
++          !event.defaultPrevented &&
++          this._canPull(event, win)
++        ) {
++          let { screenX: x, screenY: y } = event.touches[0];
++          this._pull = { x, y, time: Date.now(), active: false };
++        }
++        break;
++      case "touchmove": {
++        let pull = this._pull;
++        if (!pull) {
++          break;
++        }
++        if (
++          event.touches.length != 1 ||
++          event.defaultPrevented ||
++          win.visualViewport.pageTop > 0
++        ) {
++          this._cancelPull();
++          break;
++        }
++        let dx = event.touches[0].screenX - pull.x;
++        let dy = event.touches[0].screenY - pull.y;
++        if (!pull.active) {
++          if (Math.max(Math.abs(dx), Math.abs(dy)) < PULL_SLOP) {
++            break;
++          }
++          if (dy <= Math.abs(dx) || Date.now() - pull.time > PULL_MAX_WAIT_MS) {
++            this._pull = null;
++            break;
++          }
++          pull.active = true;
++        }
++        this._sendPull("move", dy);
++        break;
++      }
++      case "touchend":
++        if (this._pull?.active && !event.defaultPrevented) {
++          this._pull = null;
++          this._sendPull("end");
++        } else {
++          this._cancelPull();
++        }
++        break;
++      case "touchcancel":
++        this._cancelPull();
++        break;
++    }
++  }
++
++  // Whether nothing in the page would use a downward swipe itself.
++  _canPull(event, win) {
++    let doc = this.document;
++    let { visualViewport } = win;
++    if (
++      visualViewport.scale > 1.01 ||
++      visualViewport.pageTop > 0 ||
++      doc.fullscreenElement
++    ) {
++      return false;
++    }
++    for (
++      let node = event.composedTarget;
++      node;
++      node = node.flattenedTreeParentNode
++    ) {
++      if (!win.Element.isInstance(node)) {
++        continue;
++      }
++      let style = win.getComputedStyle(node);
++      if (!style) {
++        continue;
++      }
++      let isRoot = node == doc.documentElement || node == doc.body;
++      if (
++        (!isRoot && node.scrollTop > 0) ||
++        !/auto|manipulation|pan-y|pan-down/.test(style.touchAction) ||
++        ((isRoot || node.scrollTopMax > 0) &&
++          style.overscrollBehaviorY != "auto")
++      ) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  _cancelPull() {
++    if (this._pull?.active) {
++      this._sendPull("cancel");
++    }
++    this._pull = null;
++  }
++
++  _sendPull(state, distance = 0) {
++    this.sendAsyncMessage("PhoneScroll:Pull", { state, distance });
++  }
++
 +  _emit(direction) {
 +    this._ref = this.contentWindow.scrollY;
 +    if (direction == "top" && this._last == "top") {
@@ -281,10 +395,10 @@ index 0000000000000000000000000000000000000000..f810f916af2d9fa501b9cc385ca11070
 +}
 diff --git a/browser/actors/PhoneScrollParent.sys.mjs b/browser/actors/PhoneScrollParent.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e40a7da717fe96e858502bb97fc08e3b792bd7de
+index 0000000000000000000000000000000000000000..7ad0d426a1981ea715c7b82fb77c8f614b313e79
 --- /dev/null
 +++ b/browser/actors/PhoneScrollParent.sys.mjs
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,36 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -294,10 +408,21 @@ index 0000000000000000000000000000000000000000..e40a7da717fe96e858502bb97fc08e3b
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  PhoneAutohide:
 +    "moz-src:///browser/components/customizableui/PhoneAutohide.sys.mjs",
++  PhonePullToRefresh:
++    "moz-src:///browser/components/customizableui/PhonePullToRefresh.sys.mjs",
 +});
 +
 +export class PhoneScrollParent extends JSWindowActorParent {
 +  receiveMessage(message) {
++    if (message.name == "PhoneScroll:Pull") {
++      let browser = this.manager.rootFrameLoader?.ownerElement;
++      let win = browser?.documentGlobal;
++      if (win?.gBrowser) {
++        let { state, distance } = message.data;
++        lazy.PhonePullToRefresh.onPull(win, browser, state, Number(distance));
++      }
++      return;
++    }
 +    if (message.name == "PhoneScroll:Direction") {
 +      let browser = this.manager.rootFrameLoader?.ownerElement;
 +      if (browser?.documentGlobal) {
@@ -337,6 +462,32 @@ index 4766fb5ca53677f2f2a2250da4a5046c07305aea..f670cd5d0793caba21cc209fae2673ee
        <vbox id="appMenu-addon-banners"/>
        <toolbarbutton id="appMenu-update-banner" class="panel-banner-item subviewbutton"
                       wrap="true"
+diff --git a/browser/base/content/browser-addons.js b/browser/base/content/browser-addons.js
+index d380089ca59a0728e9378503934b4c6c0432b8af..91463cb2e135a24e5a7fa87605bc2dd51dfc33f9 100644
+--- a/browser/base/content/browser-addons.js
++++ b/browser/base/content/browser-addons.js
+@@ -2763,6 +2763,7 @@ var gUnifiedExtensions = {
+         const policies = this.getActivePolicies();
+         if (
+           policies.length &&
++          !Services.prefs.getBoolPref("browser.window.phone-layout", false) &&
+           !this.hasExtensionsInPanel(policies) &&
+           !this.isPrivateWindowMissingExtensionsWithoutPBMAccess() &&
+           !(await this.getDisabledExtensionsInfo()).isAnyDisabled
+@@ -2797,6 +2798,13 @@ var gUnifiedExtensions = {
+           // We pass `false` because all these toolbars are collapsed.
+           this.onToolbarVisibilityChange(toolbarId, /* isVisible */ false);
+         }
++        if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++          // The phone toolbar has no room for pinned extensions.
++          this.onToolbarVisibilityChange(
++            CustomizableUI.AREA_NAVBAR,
++            /* isVisible */ false
++          );
++        }
+ 
+         panel.hidden = false;
+         this.recordButtonTelemetry(reason || "extensions_panel_showing");
 diff --git a/browser/base/content/browser-context.inc.xhtml b/browser/base/content/browser-context.inc.xhtml
 index 3b1e292a8e48120fd8fbe5f269dec4b92adaa8a4..4135cf94cd48debacf5e52cfb3f6e416d7d9c4a8 100644
 --- a/browser/base/content/browser-context.inc.xhtml
@@ -511,10 +662,10 @@ index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6
    if (!urlOrUrlList) {
      // Just pass in the defaultArgs directly. We'll use system principal on the other end.
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
-index d82a1a9413a905112cb287a8da6b1a1ea589de94..8a62b98add685df54e9e25741fe7398a2925efd4 100644
+index d82a1a9413a905112cb287a8da6b1a1ea589de94..0eb609de850ccd110543bd4695edb0d38585595b 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
 +++ b/browser/components/DesktopActorRegistry.sys.mjs
-@@ -500,6 +500,25 @@ let JSWINDOWACTORS = {
+@@ -500,6 +500,29 @@ let JSWINDOWACTORS = {
      remoteTypes: ["privilegedabout"],
    },
  
@@ -528,6 +679,10 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..8a62b98add685df54e9e25741fe7398a
 +      events: {
 +        scroll: { mozSystemGroup: true, passive: true },
 +        resize: { mozSystemGroup: true, passive: true },
++        touchstart: { mozSystemGroup: true, passive: true },
++        touchmove: { mozSystemGroup: true, passive: true },
++        touchend: { mozSystemGroup: true, passive: true },
++        touchcancel: { mozSystemGroup: true, passive: true },
 +      },
 +    },
 +
@@ -540,7 +695,7 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..8a62b98add685df54e9e25741fe7398a
    ContextMenu: {
      parent: {
        esModuleURI: "resource:///actors/ContextMenuParent.sys.mjs",
-@@ -509,6 +528,10 @@ let JSWINDOWACTORS = {
+@@ -509,6 +532,10 @@ let JSWINDOWACTORS = {
        esModuleURI: "resource:///actors/ContextMenuChild.sys.mjs",
        events: {
          contextmenu: { mozSystemGroup: true },
@@ -910,17 +1065,88 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +    this._controllers.get(win)?.onScroll(browser, direction);
 +  },
 +};
+diff --git a/browser/components/customizableui/PhonePullToRefresh.sys.mjs b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49ec8da917
+--- /dev/null
++++ b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
+@@ -0,0 +1,64 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Pull to refresh of the phone layout. The PhoneScroll actor reports how far
++ * the top-level page is pulled down while it is at its top; this shows the
++ * indicator and reloads the tab when it is released far enough.
++ */
++
++const INDICATOR_ID = "phone-pull-indicator";
++const SIZE = 40;
++// Finger travel (CSS px) that refreshes on release, and the indicator's range.
++const TRIGGER = 130;
++const MAX_TRAVEL = 88;
++const DONE_MS = 600;
++
++export const PhonePullToRefresh = {
++  /**
++   * @param {Window} win
++   * @param {Element} browser The browser whose page is pulled.
++   * @param {"move"|"end"|"cancel"} state
++   * @param {number} distance Finger travel in CSS px of the window.
++   */
++  onPull(win, browser, state, distance) {
++    if (browser != win.gBrowser.selectedBrowser || win.fullScreen) {
++      this.hide(win);
++      return;
++    }
++    if (state == "move") {
++      this.show(win, distance);
++      return;
++    }
++    let ready = win.document
++      .getElementById(INDICATOR_ID)
++      ?.hasAttribute("ready");
++    if (state == "end" && ready) {
++      win.BrowserCommands.reload();
++      win.setTimeout(() => this.hide(win), DONE_MS);
++      return;
++    }
++    this.hide(win);
++  },
++
++  show(win, distance) {
++    let doc = win.document;
++    let indicator = doc.getElementById(INDICATOR_ID);
++    if (!indicator) {
++      indicator = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
++      indicator.id = INDICATOR_ID;
++      indicator.setAttribute("aria-hidden", "true");
++      doc.getElementById("browser").appendChild(indicator);
++    }
++    let progress = Math.min(Math.max(distance, 0) / TRIGGER, 1);
++    let top = win.gBrowser.selectedBrowser.getBoundingClientRect().top;
++    indicator.style.top = `${top + progress * MAX_TRAVEL - SIZE}px`;
++    indicator.style.rotate = `${Math.round(progress * 270)}deg`;
++    indicator.toggleAttribute("ready", progress == 1);
++  },
++
++  hide(win) {
++    win.document?.getElementById(INDICATOR_ID)?.remove();
++  },
++};
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..843c53a0512c156139942d4719cb40a416f48f61 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..2135e9c542c6a73f92be188d7f3a6d53d354dab1 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,9 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,10 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
 +    "PhoneAutohide.sys.mjs",
 +    "PhoneCover.sys.mjs",
 +    "PhoneLayout.sys.mjs",
++    "PhonePullToRefresh.sys.mjs",
      "SearchWidgetTracker.sys.mjs",
      "ToolbarContextMenu.sys.mjs",
      "ToolbarDropHandler.sys.mjs",
@@ -1333,10 +1559,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..84aed95932fae6e9c90f031c3ba353cd88f3592f
+index 0000000000000000000000000000000000000000..86101849352ecae92cea1990c544a8482838f0e2
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,456 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1380,6 +1606,7 @@ index 0000000000000000000000000000000000000000..84aed95932fae6e9c90f031c3ba353cd
 +
 +  /* Pinned extension buttons don't fit; they stay reachable through the
 +   * extensions button. */
++  #nav-bar-customization-target > .unified-extensions-item,
 +  #nav-bar-customization-target > .webextension-browser-action,
 +  #nav-bar-customization-target > :has(> .webextension-browser-action) {
 +    display: none;
@@ -1764,6 +1991,31 @@ index 0000000000000000000000000000000000000000..84aed95932fae6e9c90f031c3ba353cd
 +      border-radius: 5px;
 +      background: none;
 +      color: inherit;
++    }
++  }
++}
++
++/* Pull to refresh (see PhonePullToRefresh.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  #phone-pull-indicator {
++    position: fixed;
++    inset-inline-start: calc(50% - 20px);
++    width: 40px;
++    height: 40px;
++    box-sizing: border-box;
++    border-radius: 50%;
++    border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
++    background: var(--toolbar-bgcolor, Canvas) url("chrome://global/skin/icons/reload.svg") center / 20px no-repeat;
++    -moz-context-properties: fill;
++    fill: currentColor;
++    color: var(--toolbar-color, CanvasText);
++    pointer-events: none;
++    opacity: 0.6;
++    z-index: calc(var(--browser-area-z-index-toolbox-while-animating) - 1);
++
++    &[ready] {
++      opacity: 1;
++      fill: var(--color-accent-primary, currentColor);
 +    }
 +  }
 +}

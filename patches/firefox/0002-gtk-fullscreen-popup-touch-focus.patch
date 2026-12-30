@@ -31,7 +31,7 @@ index 375d8f97d6297a2ec537a8c06dbd17024d658739..6447faeebdd90c5fb666f294f5911735
      ]
      SOURCE_HEADERS += [
 diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
-index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f00049117 100644
+index 5cc1786a21781a228603cd30e79a31757b45c10a..df45dd7c1c826988987ddf756b9c09d97ec2e448 100644
 --- a/widget/gtk/nsWindow.cpp
 +++ b/widget/gtk/nsWindow.cpp
 @@ -183,8 +183,7 @@ constexpr gint kEvents =
@@ -44,11 +44,15 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
  static bool is_drag_threshold_exceeded(GdkEvent* aEvent);
  static GtkWidget* get_gtk_widget_for_gdk_window(GdkWindow* window);
  static GdkCursor* get_gtk_cursor(nsCursor aCursor);
-@@ -563,6 +562,12 @@ void nsWindow::Destroy() {
+@@ -563,6 +562,16 @@ void nsWindow::Destroy() {
  
    mIsDestroyed = true;
    mCreated = false;
 +  mRedirectedTouchPopup = nullptr;
++  if (mRedirectedFlingTimer) {
++    mRedirectedFlingTimer->Cancel();
++    mRedirectedFlingTimer = nullptr;
++  }
 +
 +  if (mFullscreenRefusalTimer) {
 +    mFullscreenRefusalTimer->Cancel();
@@ -57,7 +61,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
  
    DestroyNative();
  
-@@ -3281,7 +3286,7 @@ void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {
+@@ -3281,7 +3290,7 @@ void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {
      }();
  
      if (shouldRollupMenus) {
@@ -66,7 +70,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
      }
  
      if (RefPtr pm = nsXULPopupManager::GetInstance()) {
-@@ -3701,17 +3706,29 @@ void nsWindow::OnWindowStateEvent(GtkWidget* aWidget,
+@@ -3701,17 +3710,29 @@ void nsWindow::OnWindowStateEvent(GtkWidget* aWidget,
      return;
    }
  
@@ -99,7 +103,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
      LOG("\tMaximized\n");
      mSizeMode = nsSizeMode_Maximized;
  #ifdef ACCESSIBILITY
-@@ -4060,6 +4077,9 @@ void nsWindow::OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
+@@ -4060,6 +4081,9 @@ void nsWindow::OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
  gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
    LOG("OnTouchEvent: x=%.2f y=%.2f type=%d\n", aEvent->x, aEvent->y,
        aEvent->type);
@@ -109,7 +113,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
    if (!mHandleTouchEvent) {
      // If a popup window was spawned (e.g. as the result of a long-press)
      // and touch events got diverted to that window within a touch sequence,
-@@ -4075,6 +4095,12 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
+@@ -4075,6 +4099,12 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
      return FALSE;
    }
  
@@ -122,7 +126,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
    EventMessage msg;
    switch (aEvent->type) {
      case GDK_TOUCH_BEGIN:
-@@ -5414,6 +5440,7 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
+@@ -5414,6 +5444,7 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
        return NS_ERROR_NOT_AVAILABLE;
      }
  
@@ -130,7 +134,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
      gtk_window_unfullscreen(GTK_WINDOW(mShell));
  
      if (mPiPType == PiPType::MediaPiP && gUseAspectRatio) {
-@@ -5422,10 +5449,57 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
+@@ -5422,10 +5453,57 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
      }
    }
  
@@ -188,7 +192,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
  void nsWindow::SetWindowDecoration(BorderStyle aStyle) {
    LOG("nsWindow::SetWindowDecoration() Border style %x\n", int(aStyle));
  
-@@ -5567,8 +5641,7 @@ nsWindow* nsWindow::FromGdkWindow(GdkWindow* window) {
+@@ -5567,8 +5645,7 @@ nsWindow* nsWindow::FromGdkWindow(GdkWindow* window) {
    return static_cast<nsWindow*>(user_data);
  }
  
@@ -198,7 +202,7 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
    GdkWindow* window = aWindow;
    if (!window) {
      return false;
-@@ -5605,6 +5678,14 @@ static bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX,
+@@ -5605,6 +5682,14 @@ static bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX,
    gint margin = 0;
    if (nsWindow* w = nsWindow::FromGdkWindow(aWindow)) {
      margin = w->GetInputRegionMarginInGdkCoords();
@@ -214,10 +218,10 @@ index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f
  
    x += margin;
 diff --git a/widget/gtk/nsWindow.h b/widget/gtk/nsWindow.h
-index 7ca6a9fc7a633984913ae23594477ab6130fa5db..1c6775c92f7235798668e2ecf5e35c129f8976cb 100644
+index 7ca6a9fc7a633984913ae23594477ab6130fa5db..0c9fafed1af485d3dc0f91caaa534705f4145492 100644
 --- a/widget/gtk/nsWindow.h
 +++ b/widget/gtk/nsWindow.h
-@@ -328,8 +328,13 @@ class nsWindow : public nsIWidget {
+@@ -328,8 +328,15 @@ class nsWindow : public nsIWidget {
  
    void OnVisibilityNotifyEvent(GdkVisibilityState aState);
    void OnWindowStateEvent(GtkWidget* aWidget, GdkEventWindowState* aEvent);
@@ -226,22 +230,34 @@ index 7ca6a9fc7a633984913ae23594477ab6130fa5db..1c6775c92f7235798668e2ecf5e35c12
    gboolean OnPropertyNotifyEvent(GtkWidget* aWidget, GdkEventProperty* aEvent);
    gboolean OnTouchEvent(GdkEventTouch* aEvent);
 +  bool RedirectTouchToPopup(GdkEventTouch* aEvent);
++  void ScrollPopupByTouch(const LayoutDeviceIntPoint& aPoint, double aDeltaY);
++  void StartRedirectedFling(nsWindow* aPopup);
 +  bool HasFocusedPopup();
 +  void RollupMenusUnlessPopupFocused();
    gboolean OnTouchpadPinchEvent(GdkEventTouchpadPinch* aEvent);
    void OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
                             uint32_t aFingers);
-@@ -637,6 +642,9 @@ class nsWindow : public nsIWidget {
+@@ -637,6 +644,19 @@ class nsWindow : public nsIWidget {
    GtkWidget* mShell = nullptr;
    MozContainer* mContainer = nullptr;
    GdkWindow* mGdkWindow = nullptr;
 +  // State of the touch sequence replayed on a popup by RedirectTouchToPopup().
 +  GdkEventSequence* mRedirectedTouchSequence = nullptr;
 +  RefPtr<nsWindow> mRedirectedTouchPopup;
++  // What the redirected touch turned out to be: a tap until it moves, then
++  // vertical movement scrolls the popup and horizontal movement drags.
++  enum class RedirectedTouchMode { Tap, Scroll, Drag };
++  RedirectedTouchMode mRedirectedTouchMode = RedirectedTouchMode::Tap;
++  GdkPoint mRedirectedTouchStart = {0, 0};
++  double mRedirectedTouchLastY = 0.0;
++  guint32 mRedirectedTouchLastTime = 0;
++  // Device pixels per millisecond.
++  double mRedirectedTouchVelocity = 0.0;
++  nsCOMPtr<nsITimer> mRedirectedFlingTimer;
    // mEGLWindow is owned by WaylandSurface or it's X11 ID.
    void* mEGLWindow = nullptr;
  #ifdef MOZ_WAYLAND
-@@ -659,6 +667,10 @@ class nsWindow : public nsIWidget {
+@@ -659,6 +679,10 @@ class nsWindow : public nsIWidget {
    // there's a request to change the size mode in progress.
    nsSizeMode mLastSizeModeRequest = nsSizeMode_Normal;
    nsSizeMode mLastSizeModeBeforeFullscreen = nsSizeMode_Normal;
@@ -254,10 +270,10 @@ index 7ca6a9fc7a633984913ae23594477ab6130fa5db..1c6775c92f7235798668e2ecf5e35c12
    float mAspectRatioSaved = 0.0f;
 diff --git a/widget/gtk/nsWindowWaylandWorkarounds.cpp b/widget/gtk/nsWindowWaylandWorkarounds.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c544d0f2a
+index 0000000000000000000000000000000000000000..2c486af2e6fe3bc4a313ba086041c6974508b35d
 --- /dev/null
 +++ b/widget/gtk/nsWindowWaylandWorkarounds.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,312 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -268,7 +284,10 @@ index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c
 +// by a widget.wayland.* pref and is a no-op by default.
 +
 +#include "WidgetUtilsGtk.h"
++#include "mozilla/MouseEvents.h"
 +#include "mozilla/StaticPrefs_widget.h"
++#include "mozilla/dom/WheelEventBinding.h"
++#include "nsITimer.h"
 +#include "nsIRollupListener.h"
 +#include "nsThreadUtils.h"
 +#include "nsWindow.h"
@@ -279,6 +298,16 @@ index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c
 +bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX, gdouble aMouseY);
 +
 +static constexpr uint32_t kFocusTransferDelayMs = 100;
++
++// How far a touch on a popup may move (CSS pixels) and still be a tap.
++static constexpr double kPopupPanThreshold = 8.0;
++static constexpr uint32_t kFlingFrameMs = 16;
++// Speed that is left after each frame, and the speed (device pixels per
++// millisecond) below which a fling does not start or ends.
++static constexpr double kFlingFriction = 0.95;
++static constexpr double kFlingMinVelocity = 0.15;
++// A finger that rested this long before it was lifted does not fling.
++static constexpr uint32_t kFlingMaxPauseMs = 60;
 +
 +static void GetOpenPopups(nsTArray<RefPtr<nsIWidget>>& aPopups) {
 +  nsIRollupListener* listener = nsIWidget::GetActiveRollupListener();
@@ -295,6 +324,44 @@ index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c
 +  }
 +}
 +
++void nsWindow::ScrollPopupByTouch(const LayoutDeviceIntPoint& aPoint,
++                                  double aDeltaY) {
++  WidgetWheelEvent event(true, eWheel, this);
++  event.mDeltaMode = dom::WheelEvent_Binding::DOM_DELTA_PIXEL;
++  event.mDeltaY = aDeltaY;
++  event.mIsNoLineOrPageDelta = true;
++  // The finger decides the distance, not the mouse wheel settings.
++  event.mAllowToOverrideSystemScrollSpeed = false;
++  event.mRefPoint = aPoint;
++  event.AssignEventTime(WidgetEventTime(TimeStamp::Now()));
++  DispatchInputEvent(&event);
++}
++
++void nsWindow::StartRedirectedFling(nsWindow* aPopup) {
++  const LayoutDeviceIntPoint point =
++      aPopup->GdkPointToDevicePixels(mRedirectedTouchStart);
++  NS_NewTimerWithCallback(
++      getter_AddRefs(mRedirectedFlingTimer),
++      [self = RefPtr{this}, popup = RefPtr{aPopup},
++       point](nsITimer* aTimer) {
++        // The popup can close at any time, also from the event below.
++        if (self->mRedirectedFlingTimer != aTimer || popup->IsDestroyed() ||
++            !popup->IsVisible() ||
++            std::abs(self->mRedirectedTouchVelocity) < kFlingMinVelocity) {
++          aTimer->Cancel();
++          if (self->mRedirectedFlingTimer == aTimer) {
++            self->mRedirectedFlingTimer = nullptr;
++          }
++          return;
++        }
++        const double delta = self->mRedirectedTouchVelocity * kFlingFrameMs;
++        self->mRedirectedTouchVelocity *= kFlingFriction;
++        popup->ScrollPopupByTouch(point, delta);
++      },
++      kFlingFrameMs, nsITimer::TYPE_REPEATING_SLACK,
++      "nsWindow::StartRedirectedFling"_ns);
++}
++
 +// Some compositors deliver touches that land on an open popup to the popup's
 +// parent surface. Replay them as pointer events on the popup so that menus and
 +// panels can be tapped.
@@ -305,6 +372,12 @@ index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c
 +  }
 +
 +  if (aEvent->type == GDK_TOUCH_BEGIN) {
++    if (mRedirectedFlingTimer) {
++      mRedirectedFlingTimer->Cancel();
++      mRedirectedFlingTimer = nullptr;
++    }
++    mRedirectedTouchSequence = nullptr;
++    mRedirectedTouchPopup = nullptr;
 +    AutoTArray<RefPtr<nsIWidget>, 6> popups;
 +    GetOpenPopups(popups);
 +    RefPtr<nsWindow> target;
@@ -369,25 +442,98 @@ index 0000000000000000000000000000000000000000..08e499cb94d9b52fd3be4d19e5f4fa2c
 +    popup->OnMotionNotifyEvent(&ev->motion);
 +  };
 +
-+  const guint state = aEvent->state;
-+  switch (aEvent->type) {
-+    case GDK_TOUCH_BEGIN: {
-+      sendMotion(state);
-+      GUniquePtr<GdkEvent> ev = makeEvent(GDK_BUTTON_PRESS, state);
-+      ev->button.button = 1;
++  auto sendPress = [&](GdkEventType aType, guint aState, gint aX, gint aY) {
++    GUniquePtr<GdkEvent> ev = makeEvent(aType, aState);
++    ev->button.button = 1;
++    ev->button.x = aX;
++    ev->button.y = aY;
++    ev->button.x_root = aX + originX;
++    ev->button.y_root = aY + originY;
++    if (aType == GDK_BUTTON_PRESS) {
 +      popup->OnButtonPressEvent(&ev->button);
-+      break;
-+    }
-+    case GDK_TOUCH_UPDATE:
-+      sendMotion(state | GDK_BUTTON1_MASK);
-+      break;
-+    case GDK_TOUCH_END: {
-+      GUniquePtr<GdkEvent> ev =
-+          makeEvent(GDK_BUTTON_RELEASE, state | GDK_BUTTON1_MASK);
-+      ev->button.button = 1;
++    } else {
 +      popup->OnButtonReleaseEvent(&ev->button);
++    }
++  };
++
++  const guint state = aEvent->state;
++  const gint x = gint(aEvent->x_root) - originX;
++  const gint y = gint(aEvent->y_root) - originY;
++  switch (aEvent->type) {
++    case GDK_TOUCH_BEGIN:
++      // The press is held back until it is known whether this is a swipe.
++      mRedirectedTouchMode = RedirectedTouchMode::Tap;
++      mRedirectedTouchStart = {x, y};
++      mRedirectedTouchLastY = aEvent->y_root;
++      mRedirectedTouchLastTime = aEvent->time;
++      mRedirectedTouchVelocity = 0.0;
++      sendMotion(state);
++      break;
++    case GDK_TOUCH_UPDATE: {
++      if (mRedirectedTouchMode == RedirectedTouchMode::Tap) {
++        const double threshold =
++            kPopupPanThreshold * popup->GetDefaultScale().scale;
++        const LayoutDeviceIntPoint moved = popup->GdkPointToDevicePixels(
++            {x - mRedirectedTouchStart.x, y - mRedirectedTouchStart.y});
++        if (std::max(std::abs(moved.x.value), std::abs(moved.y.value)) <
++            threshold) {
++          break;
++        }
++        if (std::abs(moved.y.value) >= std::abs(moved.x.value)) {
++          mRedirectedTouchMode = RedirectedTouchMode::Scroll;
++          mRedirectedTouchLastY = aEvent->y_root;
++          mRedirectedTouchLastTime = aEvent->time;
++          break;
++        }
++        mRedirectedTouchMode = RedirectedTouchMode::Drag;
++        sendPress(GDK_BUTTON_PRESS, state, mRedirectedTouchStart.x,
++                  mRedirectedTouchStart.y);
++        if (popup->IsDestroyed()) {
++          break;
++        }
++      }
++      if (mRedirectedTouchMode == RedirectedTouchMode::Drag) {
++        sendMotion(state | GDK_BUTTON1_MASK);
++        break;
++      }
++      const double delta = (mRedirectedTouchLastY - aEvent->y_root) *
++                           popup->FractionalScaleFactor();
++      const guint32 elapsed = aEvent->time - mRedirectedTouchLastTime;
++      if (elapsed > 0) {
++        mRedirectedTouchVelocity =
++            0.6 * (delta / elapsed) + 0.4 * mRedirectedTouchVelocity;
++        mRedirectedTouchLastTime = aEvent->time;
++      }
++      mRedirectedTouchLastY = aEvent->y_root;
++      if (delta != 0.0) {
++        popup->ScrollPopupByTouch(
++            popup->GdkPointToDevicePixels(mRedirectedTouchStart), delta);
++      }
 +      break;
 +    }
++    case GDK_TOUCH_END:
++      switch (mRedirectedTouchMode) {
++        case RedirectedTouchMode::Tap:
++          sendPress(GDK_BUTTON_PRESS, state, x, y);
++          if (popup->IsDestroyed()) {
++            break;
++          }
++          [[fallthrough]];
++        case RedirectedTouchMode::Drag:
++          sendPress(GDK_BUTTON_RELEASE, state | GDK_BUTTON1_MASK, x, y);
++          break;
++        case RedirectedTouchMode::Scroll:
++          if (aEvent->time - mRedirectedTouchLastTime <= kFlingMaxPauseMs) {
++            StartRedirectedFling(popup);
++          }
++          break;
++      }
++      break;
++    case GDK_TOUCH_CANCEL:
++      if (mRedirectedTouchMode == RedirectedTouchMode::Drag) {
++        sendPress(GDK_BUTTON_RELEASE, state | GDK_BUTTON1_MASK, x, y);
++      }
++      break;
 +    default:
 +      break;
 +  }
