@@ -18643,6 +18643,21 @@ index 71bbfb4be0bf9cf0dd7895dba779f30e72cf688a..167d1f443abc24f6b4deeaa3df17bc8a
      });
  
      // Create a new browser in the real popup.
+diff --git a/browser/components/preferences/DefaultBrowserHelper.mjs b/browser/components/preferences/DefaultBrowserHelper.mjs
+index cd71f299b002c148ffa998b4606002066c2483fe..1aba0e80cd26508e2b9ac41ff82c5ab90cb30240 100644
+--- a/browser/components/preferences/DefaultBrowserHelper.mjs
++++ b/browser/components/preferences/DefaultBrowserHelper.mjs
+@@ -185,6 +185,10 @@ export const DefaultBrowserHelper = {
+    * @type {boolean}
+    */
+   get canCheck() {
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      // Sailfish OS has no default browser to choose.
++      return false;
++    }
+     return (
+       this.shellSvc &&
+       /**
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
 index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429289657f2 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs

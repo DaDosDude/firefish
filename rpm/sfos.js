@@ -61,3 +61,8 @@ pref("browser.startup.page", 3);
 // Dark by default, for the app and for sites that have a dark version. Both can be changed in Settings.
 pref("ui.systemUsesDarkTheme", 1);
 pref("layout.css.prefers-color-scheme.content-override", 0);
+
+// Sailfish OS has no default browser setting: don't check for it or ask about it.
+pref("browser.shell.checkDefaultBrowser", false);
+pref("browser.shell.didSkipDefaultBrowserCheckOnFirstRun", true);
+pref("browser.aboutwelcome.enabled", false);
