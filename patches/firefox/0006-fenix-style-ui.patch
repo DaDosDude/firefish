@@ -16170,6 +16170,18 @@ index 9bbf5e69b17139d5063977334a869db090af3de1..95d078a091ba87e48f7527f26759b4ee
        <div class="container">
          <div class="column">
            <div class="error-message">
+diff --git a/browser/components/aboutlogins/content/aboutLogins.mjs b/browser/components/aboutlogins/content/aboutLogins.mjs
+index ba7aa5f1a11362a6671d1e606467684966f101f6..49b453f8d8090d4de955baebac30e1aee3a06e87 100644
+--- a/browser/components/aboutlogins/content/aboutLogins.mjs
++++ b/browser/components/aboutlogins/content/aboutLogins.mjs
+@@ -311,6 +311,6 @@ if (searchParamsChanged) {
+ }
+ 
+ if (!searchParamsChanged) {
+-  gElements.loginFilter.focus();
++  // Firefish: the filter is not focused, since that opens the keyboard.
+   document.dispatchEvent(new CustomEvent("AboutLoginsInit", { bubbles: true }));
+ }
 diff --git a/browser/components/aboutlogins/content/components/login-item-phone.css b/browser/components/aboutlogins/content/components/login-item-phone.css
 new file mode 100644
 index 0000000000000000000000000000000000000000..78bb64c1aee32b47ca6fe1aecc7ff000ac76cb6d
@@ -18658,6 +18670,26 @@ index cd71f299b002c148ffa998b4606002066c2483fe..1aba0e80cd26508e2b9ac41ff82c5ab9
      return (
        this.shellSvc &&
        /**
+diff --git a/browser/components/preferences/findInPage.js b/browser/components/preferences/findInPage.js
+index ccec0d52940e7437847ccd26196fd85fcbef7443..521377f71a20e8e16f127497a3e06ebd47086dfc 100644
+--- a/browser/components/preferences/findInPage.js
++++ b/browser/components/preferences/findInPage.js
+@@ -77,9 +77,12 @@ var gSearchResultsPane = {
+         .getElementById("search-results-back-button")
+         .addEventListener("click", () => this.handleSearchResultsBack());
+       window.addEventListener("DOMContentLoaded", () => {
+-        this.searchInput.updateComplete.then(() => {
+-          this.searchInput.focus();
+-        });
++        // On the phone this would open the keyboard.
++        if (!Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++          this.searchInput.updateComplete.then(() => {
++            this.searchInput.focus();
++          });
++        }
+         // Initialize other panes in an idle callback.
+         window.requestIdleCallback(() => this.initializeCategories());
+       });
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
 index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429289657f2 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs
