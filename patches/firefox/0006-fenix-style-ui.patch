@@ -16299,26 +16299,73 @@ index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6
    if (!urlOrUrlList) {
      // Just pass in the defaultArgs directly. We'll use system principal on the other end.
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
-index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..1bf684414c357748fa7221dbc80b1406dcba3782 100644
+index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e1939590681abde80b 100644
 --- a/browser/components/BrowserGlue.sys.mjs
 +++ b/browser/components/BrowserGlue.sys.mjs
-@@ -700,6 +700,16 @@ BrowserGlue.prototype = {
-     // decide to skip some expensive code paths (eg. starting the GPU process).
+@@ -563,6 +563,11 @@ BrowserGlue.prototype = {
+ 
+   _earlyBlankFirstPaint(cmdLine) {
+     let startTime = ChromeUtils.now();
++    // The compositor sizes the window there, so there is no size to remember.
++    let phoneLayout = Services.prefs.getBoolPref(
++      "browser.window.phone-layout",
++      false
++    );
+ 
+     let shouldCreateWindow = isPrivateWindow => {
+       if (cmdLine.findFlag("wait-for-jsdebugger", false) != -1) {
+@@ -630,7 +635,7 @@ BrowserGlue.prototype = {
+       let height = getValue("height");
+ 
+       // The clean profile case isn't handled yet. Return early for now.
+-      if (!width || !height) {
++      if ((!width || !height) && !phoneLayout) {
+         return false;
+       }
+ 
+@@ -656,7 +661,7 @@ BrowserGlue.prototype = {
+     // We use a null URI such that the window stays on the initial uncommitted about:blank
+     let win = Services.ww.openWindow(
+       null,
+-      null,
++      phoneLayout ? "chrome://browser/content/blanktab.html" : null,
+       null,
+       browserWindowFeatures,
+       null
+@@ -678,8 +683,8 @@ BrowserGlue.prototype = {
+ 
+     // The sizemode="maximized" attribute needs to be set before first paint.
+     let sizemode = getValue("sizemode");
+-    let width = getValue("width") || 500;
+-    let height = getValue("height") || 500;
++    let width = getValue("width") || (phoneLayout ? win.screen.availWidth : 500);
++    let height = getValue("height") || (phoneLayout ? win.screen.availHeight : 500);
+     if (sizemode == "maximized") {
+       docElt.setAttribute("sizemode", sizemode);
+ 
+@@ -701,7 +706,21 @@ BrowserGlue.prototype = {
      docElt.setAttribute("windowtype", "navigator:blank");
  
-+    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
+     // Show a blank window as soon as possible after start-up
+-    appWin.showInitialViewer();
++    if (phoneLayout) {
 +      let opensPage = false;
 +      for (let i = 0; i < cmdLine.length; i++) {
-+        opensPage ||= !cmdLine.getArgument(i).startsWith("-");
++        opensPage ||= /^(\w[\w+.-]*:|www\.)/.test(cmdLine.getArgument(i));
 +      }
 +      ChromeUtils.importESModule(
 +        "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs"
-+      ).PhonePreviews.fillEarlyWindow(win, !opensPage && !makeWindowPrivate);
++      ).PhonePreviews.showEarlyWindow(win, !opensPage && !makeWindowPrivate);
++      win.document.documentElement.setAttribute(
++        "windowtype",
++        "navigator:blank"
++      );
++    } else {
++      appWin.showInitialViewer();
 +    }
-+
-     // Show a blank window as soon as possible after start-up
-     appWin.showInitialViewer();
  
+     ChromeUtils.addProfilerMarker("earlyBlankFirstPaint", startTime);
+     win.openTime = ChromeUtils.now();
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
 index d82a1a9413a905112cb287a8da6b1a1ea589de94..b443dfa87d39d621a16d52f25be633ba6e7916df 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
@@ -16750,25 +16797,30 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +};
 diff --git a/browser/components/customizableui/PhoneBack.sys.mjs b/browser/components/customizableui/PhoneBack.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ef71abec67c2a131ca4d477d516ca5cd7a4a052
+index 0000000000000000000000000000000000000000..396452df955fefb6c30944c9ca38a49638644ba6
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneBack.sys.mjs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,121 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 +
 +/**
-+ * Going back from the browser's own pages in the phone layout. Settings and the
-+ * like open in a tab, but on a phone they are screens: going back closes them
-+ * and shows the page they were opened from, and so does leaving them.
++ * Going back out of a tab in the phone layout, like Firefox for Android does: at
++ * the start of the history of a tab that was opened from another one, going back
++ * closes it and shows the other one. Settings and the like open in a tab too, but
++ * on a phone they are screens: leaving them in another way also closes them.
 + */
 +
 +const PREF_ACTIVE = "browser.window.phone-layout";
 +const SCREEN_PAGES =
 +  /^about:(addons|config|credits|license|logins|policies|preferences|processes|rights|settings|support|translations)\b/;
 +
++const NEW_TAB_PAGES = /^about:(home|newtab|privatebrowsing)\b/;
++
 +export const PhoneBack = {
++  // tab -> the tab it was opened from
++  _parents: new WeakMap(),
 +  // tab -> the tab that was selected before it was opened
 +  _from: new WeakMap(),
 +  // tab -> the screen it was opened from, until it is selected
@@ -16789,6 +16841,9 @@ index 0000000000000000000000000000000000000000..3ef71abec67c2a131ca4d477d516ca5c
 +    let tab = event.target;
 +    if (event.type == "TabOpen") {
 +      let { selectedTab } = tab.documentGlobal.gBrowser;
++      if (selectedTab && selectedTab != tab && !tab.hasAttribute("pending")) {
++        this._parents.set(tab, selectedTab);
++      }
 +      if (selectedTab && this._isScreen(selectedTab)) {
 +        this._openedFrom.set(tab, selectedTab);
 +      }
@@ -16829,11 +16884,19 @@ index 0000000000000000000000000000000000000000..3ef71abec67c2a131ca4d477d516ca5c
 +      return false;
 +    }
 +    let tab = win.gBrowser.selectedTab;
-+    if (!this._isScreen(tab) || tab.linkedBrowser.canGoBack) {
++    if (NEW_TAB_PAGES.test(tab.linkedBrowser.currentURI.spec)) {
++      // Opened by the user, not from a page.
++      this._parents.delete(tab);
++    }
++    if (tab.linkedBrowser.canGoBack) {
 +      return false;
 +    }
-+    this._screens.add(tab);
-+    return true;
++    if (this._isScreen(tab)) {
++      this._screens.add(tab);
++      return true;
++    }
++    let parent = this._parents.get(tab);
++    return !!parent?.isConnected && !parent.closing;
 +  },
 +
 +  /**
@@ -16846,7 +16909,9 @@ index 0000000000000000000000000000000000000000..3ef71abec67c2a131ca4d477d516ca5c
 +    }
 +    let { gBrowser } = win;
 +    let tab = gBrowser.selectedTab;
-+    let from = this._from.get(tab);
++    let from = this._isScreen(tab)
++      ? this._from.get(tab)
++      : this._parents.get(tab);
 +    if (!from?.isConnected || from.closing) {
 +      from =
 +        gBrowser.visibleTabs.findLast(other => other != tab) ??
@@ -19090,10 +19155,10 @@ index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659
 +};
 diff --git a/browser/components/customizableui/PhonePreviews.sys.mjs b/browser/components/customizableui/PhonePreviews.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..014e08ebfd48fd5a49ee7949bb4df5b50b35326e
+index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60ae4da093c
 --- /dev/null
 +++ b/browser/components/customizableui/PhonePreviews.sys.mjs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,548 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -19132,7 +19197,10 @@ index 0000000000000000000000000000000000000000..014e08ebfd48fd5a49ee7949bb4df5b5
 +const PLACEHOLDER_MS = 8000;
 +const LOADED_DELAY_MS = 300;
 +const PREVIOUS_DELAY_MS = 500;
++// Limit for each of the two steps to show the window at the start.
++const EARLY_WAIT_MS = 300;
 +const PRUNE_DELAY_MS = 30000;
++const EARLY_PAGE = "chrome://browser/content/blanktab.html";
 +// The window as it was last seen, for the next start.
 +const LAST_PAGE = "last-page.jpg";
 +const LAST_TOOLBAR = "last-toolbar.png";
@@ -19337,16 +19405,55 @@ index 0000000000000000000000000000000000000000..014e08ebfd48fd5a49ee7949bb4df5b5
 +
 +  /**
 +   * Shows the window as it was last seen in the window that is there before the
-+   * browser window is loaded.
++   * browser window is loaded. Waits until that is on screen, since the rest of
++   * the start keeps the main thread busy.
 +   *
 +   * @param {Window} win
 +   * @param {boolean} useLast False if something else than the last page opens.
 +   */
-+  fillEarlyWindow(win, useLast) {
++  showEarlyWindow(win, useLast) {
++    // Before that there is the initial document, which is never painted.
++    this._waitUntil(
++      () =>
++        win.document.documentURI == EARLY_PAGE &&
++        win.document.readyState != "loading"
++    );
++    let shown = false;
++    this._fillEarlyWindow(win, useLast);
++    Promise.allSettled(
++      Array.from(win.document.images, image => image.decode())
++    ).then(() =>
++      // The second frame starts when the first one was painted.
++      win.requestAnimationFrame(() =>
++        win.requestAnimationFrame(() => (shown = true))
++      )
++    );
++    this._waitUntil(() => shown);
++  },
++
++  _waitUntil(condition) {
++    let late = false;
++    let timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
++    timer.initWithCallback(
++      () => (late = true),
++      EARLY_WAIT_MS,
++      Ci.nsITimer.TYPE_ONE_SHOT
++    );
++    Services.tm.spinEventLoopUntilOrQuit(
++      "PhonePreviews.showEarlyWindow",
++      () => late || condition()
++    );
++    timer.cancel();
++  },
++
++  _fillEarlyWindow(win, useLast) {
 +    let doc = win.document;
++    let { body } = doc;
++    if (doc.documentURI != EARLY_PAGE || !body) {
++      return;
++    }
 +    doc.documentElement.style.cssText =
 +      "height: 100%; background: #1c1b1f; overflow: hidden;";
-+    let { body } = doc;
 +    body.style.cssText =
 +      "margin: 0; height: 100%; display: flex; flex-direction: column;";
 +    let toolbar = useLast && restoresTabs() && lastPicture(LAST_TOOLBAR);
@@ -22714,6 +22821,34 @@ index dc8fe69c06ba5503ca4c6dcc772909705ea1f7fe..602a277ef09d93b12cbe26e936762f6b
        preventDefaultResult == PreventDefaultResult::No;
  #endif
    // Assuming that contextmenuOpen=true here means a context menu was opened, it
+diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
+index e43aa8d11a477835de10bd031bdaae7ea5402c1a..511e2dc1754dfa08d6276e762ddd47257b260d46 100644
+--- a/layout/base/PresShell.cpp
++++ b/layout/base/PresShell.cpp
+@@ -73,6 +73,7 @@
+ #include "mozilla/StartupTimeline.h"
+ #include "mozilla/StaticAnalysisFunctions.h"
+ #include "mozilla/StaticPrefs_apz.h"
++#include "mozilla/StaticPrefs_browser.h"
+ #include "mozilla/StaticPrefs_dom.h"
+ #include "mozilla/StaticPrefs_font.h"
+ #include "mozilla/StaticPrefs_image.h"
+@@ -6765,6 +6766,15 @@ void PresShell::PaintInternal(nsIFrame* aFrame, WindowRenderer* aRenderer,
+     return;
+   }
+ 
++  if ((!aFrame || mPaintingSuppressed) &&
++      StaticPrefs::browser_window_phone_layout_AtStartup() &&
++      mDocument->IsInChromeDocShell() &&
++      !mDocument->GetInProcessParentDocument()) {
++    // Keep what the window shows until there is something to paint: at the start
++    // that is a picture of the last page (PhonePreviews.sys.mjs).
++    return;
++  }
++
+   FocusTarget focusTarget;
+   if (StaticPrefs::apz_keyboard_enabled_AtStartup()) {
+     // Update the focus target for async keyboard scrolling. This will be
 diff --git a/layout/base/nsPresContext.cpp b/layout/base/nsPresContext.cpp
 index 14fd8e04d54d61d4103a2edea99416aa1cd84dae..c8efc0d0df4bf7148130c4751a3583724967da90 100644
 --- a/layout/base/nsPresContext.cpp
@@ -22759,7 +22894,7 @@ index 48257a264ee0a5e42bcbbe2f37c26d6ec91aa32d..ea0608b4d6228d4e5cc64ca527c425b6
      }
    } else {
 diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
-index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cccd68ce83 100644
+index 78cadd5a68082a41a3346790395c2ef39fa30b0e..9962fb543254b5d6d737a3928c99a63a806524e2 100644
 --- a/modules/libpref/init/StaticPrefList.yaml
 +++ b/modules/libpref/init/StaticPrefList.yaml
 @@ -716,6 +716,13 @@
@@ -22776,7 +22911,20 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cc
  - name: apz.max_tap_time
    type: RelaxedAtomicInt32
    value: 300
-@@ -4098,6 +4105,13 @@
+@@ -2366,6 +2373,12 @@
+   value: @IS_NIGHTLY_BUILD@
+   mirror: always
+ 
++# Whether the browser window has the layout for phones (Sailfish OS).
++- name: browser.window.phone-layout
++  type: bool
++  value: false
++  mirror: once
++
+ #---------------------------------------------------------------------------
+ # Prefs starting with "channelclassifier."
+ #---------------------------------------------------------------------------
+@@ -4098,6 +4111,13 @@
    value: false
    mirror: always
  
@@ -22790,7 +22938,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cc
  # Timeout clamp in ms for timeouts we clamp.
  - name: dom.min_timeout_value
    type: RelaxedAtomicInt32
-@@ -8025,6 +8039,13 @@
+@@ -8025,6 +8045,13 @@
    mirror: once
  #endif
  
@@ -22804,7 +22952,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cc
  # [Windows] Whether registry FontSubstitutes entries are used unconditionally,
  # or only if the original font is not available.
  #if defined(XP_WIN)
-@@ -16027,6 +16048,13 @@
+@@ -16027,6 +16054,13 @@
    value: false
    mirror: always
  
@@ -22818,7 +22966,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cc
  - name: network.dns.disablePrefetchFromHTTPS
    type: bool
    value: false
-@@ -21570,6 +21598,28 @@
+@@ -21570,6 +21604,28 @@
    value: true
    mirror: always
  
@@ -22847,7 +22995,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..6a6b6199ce0006a54c71c6813d5508cc
  #ifdef MOZ_WAYLAND
  - name: widget.wayland.fractional-scale.enabled
    type: bool
-@@ -21614,12 +21664,28 @@
+@@ -21614,12 +21670,28 @@
    value: true
    mirror: once
  

@@ -57,6 +57,8 @@ pref("widget.wayland.emulate-refused-fullscreen", true);
 pref("dom.meta-viewport.ignore-in-internal-pages", true);
 // Closing the card quits: bring the tabs back on the next start, like Firefox for Android.
 pref("browser.startup.page", 3);
+// Shows the last page while the app starts (PhonePreviews.sys.mjs).
+pref("browser.startup.blankWindow", true);
 
 // Dark by default, for the app and for sites that have a dark version. Both can be changed in Settings.
 pref("ui.systemUsesDarkTheme", 1);

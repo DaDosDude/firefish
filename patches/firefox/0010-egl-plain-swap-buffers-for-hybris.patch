@@ -1,8 +1,29 @@
 diff --git a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
-index d128fc69d484ff47368e0e226b2ca6dea2a5d2ec..586a55cd162c239a4501015a3e0dffb2f3d4b42a 100644
+index d128fc69d484ff47368e0e226b2ca6dea2a5d2ec..335fa040dcd04b80e4659d2015dc34cdf0b7d655 100644
 --- a/gfx/gl/GLContextProviderEGL.cpp
 +++ b/gfx/gl/GLContextProviderEGL.cpp
-@@ -515,7 +515,12 @@ bool GLContextEGL::SwapBuffers() {
+@@ -189,6 +189,20 @@ static EGLSurface CreateSurfaceFromNativeWindow(
+       egl.mLib->fCreateWindowSurface(egl.mDisplay, config, nativeWindow, 0);
+   ANativeWindow_release(nativeWindow);
+ #else
++#  ifdef MOZ_WAYLAND
++  // libhybris (which has this pref off) uses its android_wlegl global here
++  // after having dispatched events only once. When another thread reads from the
++  // display meanwhile, the globals may arrive in parts, and it would crash
++  // without that one. After a roundtrip all of them are in its queue.
++  if (!StaticPrefs::gfx_egl_swap_buffers_with_damage_enabled_AtStartup() &&
++      GdkIsWaylandDisplay()) {
++    if (wl_display* display = widget::WaylandDisplayGetWLDisplay()) {
++      wl_event_queue* queue = wl_display_create_queue(display);
++      wl_display_roundtrip_queue(display, queue);
++      wl_event_queue_destroy(queue);
++    }
++  }
++#  endif
+   newSurface = egl.fCreateWindowSurface(config, window, nullptr);
+ #endif
+   if (!newSurface) {
+@@ -515,7 +529,12 @@ bool GLContextEGL::SwapBuffers() {
    EGLSurface surface =
        mSurfaceOverride != EGL_NO_SURFACE ? mSurfaceOverride : mSurface;
    if (surface) {
@@ -16,7 +37,7 @@ index d128fc69d484ff47368e0e226b2ca6dea2a5d2ec..586a55cd162c239a4501015a3e0dffb2
               EGLExtension::EXT_swap_buffers_with_damage) ||
           mEgl->IsExtensionSupported(
               EGLExtension::KHR_swap_buffers_with_damage))) {
-@@ -531,6 +536,7 @@ bool GLContextEGL::SwapBuffers() {
+@@ -531,6 +550,7 @@ bool GLContextEGL::SwapBuffers() {
        return mEgl->fSwapBuffersWithDamage(surface, rects.data(),
                                            rects.size() / 4);
      }
