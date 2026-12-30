@@ -54,3 +54,5 @@ pref("widget.wayland.clipboard.can-store", false);
 pref("widget.wayland.emulate-refused-fullscreen", true);
 // about:/chrome/moz-extension pages lay out at the window width.
 pref("dom.meta-viewport.ignore-in-internal-pages", true);
+// Closing the card quits: bring the tabs back on the next start, like Firefox for Android.
+pref("browser.startup.page", 3);

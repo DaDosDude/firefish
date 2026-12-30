@@ -1,8 +1,8 @@
 diff --git a/browser/actors/ContextMenuChild.sys.mjs b/browser/actors/ContextMenuChild.sys.mjs
-index beabaf53e561b3cccb160ad868583d3417e9adb3..e87f9e38adaf8daf86d9eaa08d2662c4c674c3ab 100644
+index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4edbef550e 100644
 --- a/browser/actors/ContextMenuChild.sys.mjs
 +++ b/browser/actors/ContextMenuChild.sys.mjs
-@@ -19,6 +19,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
+@@ -17,6 +17,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
  
  let contextMenus = new WeakMap();
  
@@ -12,7 +12,7 @@ index beabaf53e561b3cccb160ad868583d3417e9adb3..e87f9e38adaf8daf86d9eaa08d2662c4
  export class ContextMenuChild extends JSWindowActorChild {
    // PUBLIC
    constructor() {
-@@ -163,6 +166,17 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -159,6 +162,17 @@ export class ContextMenuChild extends JSWindowActorChild {
          });
        }
  
@@ -30,7 +30,7 @@ index beabaf53e561b3cccb160ad868583d3417e9adb3..e87f9e38adaf8daf86d9eaa08d2662c4
        case "ContextMenu:ToggleRevealPassword": {
          let target = lazy.ContentDOMReference.resolve(
            message.data.targetIdentifier
-@@ -558,7 +572,152 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -545,7 +559,152 @@ export class ContextMenuChild extends JSWindowActorChild {
      return false;
    }
  
@@ -184,7 +184,7 @@ index beabaf53e561b3cccb160ad868583d3417e9adb3..e87f9e38adaf8daf86d9eaa08d2662c4
  
      let defaultPrevented = aEvent.defaultPrevented;
 diff --git a/browser/actors/ContextMenuParent.sys.mjs b/browser/actors/ContextMenuParent.sys.mjs
-index c6d5e84a29299f740bf7449ee92dbb0f53996085..fa2ab9afe4090fe431476139f79fdcde187d3c50 100644
+index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f9867babc61 100644
 --- a/browser/actors/ContextMenuParent.sys.mjs
 +++ b/browser/actors/ContextMenuParent.sys.mjs
 @@ -9,6 +9,8 @@ const lazy = {};
@@ -207,7 +207,7 @@ index c6d5e84a29299f740bf7449ee92dbb0f53996085..fa2ab9afe4090fe431476139f79fdcde
    toggleRevealPassword(targetIdentifier) {
      this.sendAsyncMessage("ContextMenu:ToggleRevealPassword", {
        targetIdentifier,
-@@ -248,6 +254,10 @@ export class ContextMenuParent extends JSWindowActorParent {
+@@ -244,6 +250,10 @@ export class ContextMenuParent extends JSWindowActorParent {
          }
        })(),
      });
@@ -324,7 +324,7 @@ index 04f4e98640b569fdf84894275456b66f6123e3e5..6f4d7281ce50bc2ad8746f66bdcebac0
      "PluginParent.sys.mjs",
      "PointerLockChild.sys.mjs",
 diff --git a/browser/base/content/appmenu-viewcache.inc.xhtml b/browser/base/content/appmenu-viewcache.inc.xhtml
-index d3dbc3a90ee828e09e11f45f0ffe6113b3284f08..467def2818c1c9b9f60a2e6b25ce68d2900d414b 100644
+index 4766fb5ca53677f2f2a2250da4a5046c07305aea..f670cd5d0793caba21cc209fae2673eeaf590f7e 100644
 --- a/browser/base/content/appmenu-viewcache.inc.xhtml
 +++ b/browser/base/content/appmenu-viewcache.inc.xhtml
 @@ -6,6 +6,9 @@
@@ -338,22 +338,22 @@ index d3dbc3a90ee828e09e11f45f0ffe6113b3284f08..467def2818c1c9b9f60a2e6b25ce68d2
        <toolbarbutton id="appMenu-update-banner" class="panel-banner-item subviewbutton"
                       wrap="true"
 diff --git a/browser/base/content/browser-context.inc.xhtml b/browser/base/content/browser-context.inc.xhtml
-index bd7ff0c5000caf57d4b80dacc4d6aef99ef0ba26..d54ab91f8a72a9484b97f32b79d0f97235587a60 100644
+index 3b1e292a8e48120fd8fbe5f269dec4b92adaa8a4..4135cf94cd48debacf5e52cfb3f6e416d7d9c4a8 100644
 --- a/browser/base/content/browser-context.inc.xhtml
 +++ b/browser/base/content/browser-context.inc.xhtml
-@@ -76,6 +76,10 @@
-       <menuitem id="context-look-up"/>
-       <menuseparator id="context-sep-look-up"/>
- #endif
+@@ -72,6 +72,10 @@
+                 data-l10n-id="text-action-spell-undo-add-to-dictionary"
+                  />
+       <menuseparator id="spell-suggestions-separator"/>
 +      <vbox id="context-phone-header" hidden="true">
 +        <label id="context-phone-header-host"/>
 +        <label id="context-phone-header-url"/>
 +      </vbox>
        <menuitem id="context-openlinkincurrent"
                  class="context-menu-open-link"
-                 data-l10n-id="main-context-menu-open-link-2"
-@@ -92,6 +96,13 @@
-                 data-usercontextid="0"
+                 data-l10n-id="main-context-menu-open-link"
+@@ -94,6 +98,13 @@
+                 hidden="true"
                  />
  
 +      <menuitem id="context-openlinkinbackgroundtab"
@@ -365,11 +365,11 @@ index bd7ff0c5000caf57d4b80dacc4d6aef99ef0ba26..d54ab91f8a72a9484b97f32b79d0f972
 +
        <menu id="context-openlinkinusercontext-menu"
              class="context-menu-open-link"
-             data-l10n-id="main-context-menu-open-link-container-tab-2"
-@@ -145,6 +156,14 @@
-       <menuitem id="context-bookmarklink"
-                 data-l10n-id="main-context-menu-bookmark-link-3"
+             data-l10n-id="main-context-menu-open-link-container-tab"
+@@ -138,6 +149,14 @@
+                 hidden="true"
                  />
+       <menuseparator id="context-sep-copylink"/>
 +      <menuitem id="context-copylinktext"
 +                data-l10n-id="main-context-menu-copy-link-text"
 +                hidden="true"
@@ -380,9 +380,9 @@ index bd7ff0c5000caf57d4b80dacc4d6aef99ef0ba26..d54ab91f8a72a9484b97f32b79d0f972
 +                />
        <menu id="context-sendlinktodevice"
              class="sync-ui-item"
-             data-l10n-id="main-context-menu-link-send-to-your-devices"
+             data-l10n-id="main-context-menu-link-send-to-device"
 diff --git a/browser/base/content/browser-context.js b/browser/base/content/browser-context.js
-index 0f33b500f848a06ea61449bcd52e296f8bc7424c..c2ff011f3f45c557d3ce4fe1bfae91215557163f 100644
+index 66ccc4330756aca8f7ce2066f6547d9947a70bc2..0f11075ee8467c847b7dbcb77dd3cfe703bbeb4e 100644
 --- a/browser/base/content/browser-context.js
 +++ b/browser/base/content/browser-context.js
 @@ -9,6 +9,9 @@ document.addEventListener(
@@ -409,7 +409,7 @@ index 0f33b500f848a06ea61449bcd52e296f8bc7424c..c2ff011f3f45c557d3ce4fe1bfae9121
          case "context-openlink":
            gContextMenu.openLink();
            break;
-@@ -301,7 +309,10 @@ document.addEventListener(
+@@ -292,7 +300,10 @@ document.addEventListener(
          case "contentAreaContextMenu": {
            // eslint-disable-next-line no-global-assign
            gContextMenu = new nsContextMenu(contextMenuPopup, event.shiftKey);
@@ -422,10 +422,10 @@ index 0f33b500f848a06ea61449bcd52e296f8bc7424c..c2ff011f3f45c557d3ce4fe1bfae9121
              return;
            }
 diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
-index 0463fafb8e9ee9db493c0acef9055de043a3b115..b92e652faf4d1b6fe0bea662f1d25bc7393299f0 100644
+index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..3b9025e95e6290b35d59148ea83ba389586ab49a 100644
 --- a/browser/base/content/browser-init.js
 +++ b/browser/base/content/browser-init.js
-@@ -811,6 +811,15 @@ var gBrowserInit = {
+@@ -778,6 +778,15 @@ var gBrowserInit = {
  
      Referrals.maybeLockPref();
  
@@ -441,7 +441,7 @@ index 0463fafb8e9ee9db493c0acef9055de043a3b115..b92e652faf4d1b6fe0bea662f1d25bc7
      this.delayedStartupFinished = true;
      _resolveDelayedStartup();
      Services.obs.notifyObservers(window, "browser-delayed-startup-finished");
-@@ -1125,6 +1134,16 @@ var gBrowserInit = {
+@@ -1092,6 +1101,16 @@ var gBrowserInit = {
    },
  
    onUnload() {
@@ -459,10 +459,10 @@ index 0463fafb8e9ee9db493c0acef9055de043a3b115..b92e652faf4d1b6fe0bea662f1d25bc7
        { categoryName: "browser-window-unload-begin", jsGlobal: globalThis },
        window
 diff --git a/browser/base/content/nsContextMenu.sys.mjs b/browser/base/content/nsContextMenu.sys.mjs
-index 00340aeb8dd4c008f885b81f29eafd319e21c5e7..51ef8a0c2567e7bef60602ebd6fe69fe4a5330f5 100644
+index 78158d0e07d04827f0f2e843367fb4c92633cf85..52eab63097bffea75ead55469940b9772553ba1f 100644
 --- a/browser/base/content/nsContextMenu.sys.mjs
 +++ b/browser/base/content/nsContextMenu.sys.mjs
-@@ -1671,6 +1671,10 @@ export class nsContextMenu {
+@@ -1603,6 +1603,10 @@ export class nsContextMenu {
        eventDetail: { containerSource: "content_context_menu" },
        ...this._getGlobalHistoryOptions(),
      };
@@ -474,7 +474,7 @@ index 00340aeb8dd4c008f885b81f29eafd319e21c5e7..51ef8a0c2567e7bef60602ebd6fe69fe
      this.window.openLinkIn(
        this.linkURL,
 diff --git a/browser/components/BrowserContentHandler.sys.mjs b/browser/components/BrowserContentHandler.sys.mjs
-index 76159057a7f37ffb2624f33ba8ec3e902b58d68d..31be1bea4794ef928839db754b9ca55abb0894b4 100644
+index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6ed92e754 100644
 --- a/browser/components/BrowserContentHandler.sys.mjs
 +++ b/browser/components/BrowserContentHandler.sys.mjs
 @@ -20,6 +20,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -511,10 +511,10 @@ index 76159057a7f37ffb2624f33ba8ec3e902b58d68d..31be1bea4794ef928839db754b9ca55a
    if (!urlOrUrlList) {
      // Just pass in the defaultArgs directly. We'll use system principal on the other end.
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
-index afb228c91a7467fd16e38a9d79ca259c15bb4633..92e436671c344c6a1c4e100dfadcd2d873168428 100644
+index d82a1a9413a905112cb287a8da6b1a1ea589de94..8a62b98add685df54e9e25741fe7398a2925efd4 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
 +++ b/browser/components/DesktopActorRegistry.sys.mjs
-@@ -503,6 +503,25 @@ let JSWINDOWACTORS = {
+@@ -500,6 +500,25 @@ let JSWINDOWACTORS = {
      remoteTypes: ["privilegedabout"],
    },
  
@@ -540,7 +540,7 @@ index afb228c91a7467fd16e38a9d79ca259c15bb4633..92e436671c344c6a1c4e100dfadcd2d8
    ContextMenu: {
      parent: {
        esModuleURI: "resource:///actors/ContextMenuParent.sys.mjs",
-@@ -512,6 +531,10 @@ let JSWINDOWACTORS = {
+@@ -509,6 +528,10 @@ let JSWINDOWACTORS = {
        esModuleURI: "resource:///actors/ContextMenuChild.sys.mjs",
        events: {
          contextmenu: { mozSystemGroup: true },
@@ -583,20 +583,20 @@ index 0000000000000000000000000000000000000000..41881980fa619ea62f580b56b9633c78
 +  }
 +}
 diff --git a/browser/components/aboutlogins/content/aboutLogins.html b/browser/components/aboutlogins/content/aboutLogins.html
-index c4fc902197c36552e53b6c9a629f2152a773351a..3b0f8f50f72765f3aec901d297dd7baaf4ee4ddd 100644
+index 9bbf5e69b17139d5063977334a869db090af3de1..95d078a091ba87e48f7527f26759b4eeffff8186 100644
 --- a/browser/components/aboutlogins/content/aboutLogins.html
 +++ b/browser/components/aboutlogins/content/aboutLogins.html
-@@ -29,6 +29,7 @@
-     <script type="module" src="chrome://browser/content/aboutlogins/aboutLogins.mjs"></script>
+@@ -30,6 +30,7 @@
      <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
      <link rel="stylesheet" href="chrome://browser/content/aboutlogins/aboutLogins.css">
+     <link rel="stylesheet" href="chrome://browser/content/aboutlogins/common.css">
 +    <link rel="stylesheet" href="chrome://browser/content/aboutlogins/aboutLogins-phone.css">
      <link rel="icon" href="chrome://branding/content/icon32.png">
    </head>
    <body>
-@@ -259,6 +260,7 @@
-       <script type="module" src="chrome://browser/content/aboutlogins/components/login-message-popup.mjs"></script>
+@@ -266,6 +267,7 @@
        <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
+       <link rel="stylesheet" href="chrome://browser/content/aboutlogins/common.css">
        <link rel="stylesheet" href="chrome://browser/content/aboutlogins/components/login-item.css">
 +      <link rel="stylesheet" href="chrome://browser/content/aboutlogins/components/login-item-phone.css">
        <div class="container">
@@ -624,7 +624,7 @@ index 0000000000000000000000000000000000000000..78bb64c1aee32b47ca6fe1aecc7ff000
 +  }
 +}
 diff --git a/browser/components/aboutlogins/jar.mn b/browser/components/aboutlogins/jar.mn
-index d5c01ef4c1d3b8e86c57d32ac0a40dafa6e52adb..9e027f6b956b597e50ac36298a6a1ad2c39e7e87 100644
+index 1db18ccaeb1a71bfc31f0999869fc4e8bb00cf2d..6b1ad6c575627f02e393db1c604ff34bde70260a 100644
 --- a/browser/components/aboutlogins/jar.mn
 +++ b/browser/components/aboutlogins/jar.mn
 @@ -25,6 +25,7 @@ browser.jar:
@@ -644,10 +644,10 @@ index d5c01ef4c1d3b8e86c57d32ac0a40dafa6e52adb..9e027f6b956b597e50ac36298a6a1ad2
    content/browser/aboutlogins/aboutLogins.html                           (content/aboutLogins.html)
    content/browser/aboutlogins/aboutLoginsImportReport.css                (content/aboutLoginsImportReport.css)
 diff --git a/browser/components/customizableui/PanelMultiView.sys.mjs b/browser/components/customizableui/PanelMultiView.sys.mjs
-index a3c4c73e8571c6ed498b91bdd8377018231a1f9e..019fe7d695a729e491316642b48f2b8c48f213b9 100644
+index 988e7fb6df602bb667cd4b7757ab7a938aa32ae3..95f6c416f11f00fbcc22092ee9441959c184a5f2 100644
 --- a/browser/components/customizableui/PanelMultiView.sys.mjs
 +++ b/browser/components/customizableui/PanelMultiView.sys.mjs
-@@ -8,6 +8,8 @@ const lazy = {};
+@@ -6,6 +6,8 @@ const lazy = {};
  ChromeUtils.defineESModuleGetters(lazy, {
    CustomizableUI:
      "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
@@ -656,7 +656,7 @@ index a3c4c73e8571c6ed498b91bdd8377018231a1f9e..019fe7d695a729e491316642b48f2b8c
  });
  
  ChromeUtils.defineLazyGetter(lazy, "gBundle", function () {
-@@ -713,6 +715,11 @@ export var PanelMultiView = class extends AssociatedToNode {
+@@ -711,6 +713,11 @@ export var PanelMultiView = class extends AssociatedToNode {
        // "popuphidden" event even if canCancel was set to false.
        try {
          canCancel = false;
@@ -911,10 +911,10 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +  },
 +};
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 7c92ecc9ca9f8d78bc9cc1f672750b13f7a87f34..2fbe842e713b234f0098cd4a69aad9e1eea5a42c 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..843c53a0512c156139942d4719cb40a416f48f61 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -26,6 +26,9 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,9 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
@@ -925,10 +925,10 @@ index 7c92ecc9ca9f8d78bc9cc1f672750b13f7a87f34..2fbe842e713b234f0098cd4a69aad9e1
      "ToolbarContextMenu.sys.mjs",
      "ToolbarDropHandler.sys.mjs",
 diff --git a/browser/components/customizableui/test/browser.toml b/browser/components/customizableui/test/browser.toml
-index 127e0bcd38e2be9d7a8608ec33c70ef1d4f09c68..fa62b174abdec9da3ff256cded96f95977352dca 100644
+index 84a306a59c5f46c33b15cbd4a5ac62f48faf3b9d..de2b42f1c42c6498103e641635cdd5212a630a66 100644
 --- a/browser/components/customizableui/test/browser.toml
 +++ b/browser/components/customizableui/test/browser.toml
-@@ -351,6 +351,8 @@ tags = "fullscreen"
+@@ -350,6 +350,8 @@ tags = "fullscreen"
  
  ["browser_panel_toggle.js"]
  
@@ -1095,7 +1095,7 @@ index 0000000000000000000000000000000000000000..621246f5cdd1647634e87a3acaf061d8
 +  });
 +});
 diff --git a/browser/components/extensions/ExtensionPopups.sys.mjs b/browser/components/extensions/ExtensionPopups.sys.mjs
-index d9541ba71a1975016222da08b51aaada33eba9c9..975262b2b8e4949ea9d5e9e2e45051cab281b61e 100644
+index 71bbfb4be0bf9cf0dd7895dba779f30e72cf688a..167d1f443abc24f6b4deeaa3df17bc8a1254ce54 100644
 --- a/browser/components/extensions/ExtensionPopups.sys.mjs
 +++ b/browser/components/extensions/ExtensionPopups.sys.mjs
 @@ -10,6 +10,8 @@ const lazy = XPCOMUtils.declareLazy({
@@ -1107,7 +1107,7 @@ index d9541ba71a1975016222da08b51aaada33eba9c9..975262b2b8e4949ea9d5e9e2e45051ca
    setTimeout: "resource://gre/modules/Timer.sys.mjs",
  
    // Delay defaults to 500 ms via modules/libpref/init/all.js, for all builds:
-@@ -689,10 +691,10 @@ export class ViewPopup extends BasePopup {
+@@ -676,10 +678,10 @@ export class ViewPopup extends BasePopup {
        // sub-views smaller than the initial height of the menu.
        this.viewHeight = viewNode.getBoundingClientRect().height;
  
@@ -1121,10 +1121,10 @@ index d9541ba71a1975016222da08b51aaada33eba9c9..975262b2b8e4949ea9d5e9e2e45051ca
  
      // Create a new browser in the real popup.
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
-index 6deb3a24b4a91e151fd33ed1c386543b37fa3d19..9fc9ebccbf88cd2e5538b6919b125aee34e233dc 100644
+index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429289657f2 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs
 +++ b/browser/components/tabbrowser/Tabbrowser.sys.mjs
-@@ -40,6 +40,8 @@ const lazy = XPCOMUtils.declareLazy({
+@@ -35,6 +35,8 @@ const lazy = XPCOMUtils.declareLazy({
    PictureInPicture:
      "moz-src:///toolkit/components/pictureinpicture/PictureInPicture.sys.mjs",
    PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
@@ -1133,10 +1133,10 @@ index 6deb3a24b4a91e151fd33ed1c386543b37fa3d19..9fc9ebccbf88cd2e5538b6919b125aee
    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
    ReducedProtectionNotification:
      "resource:///modules/ReducedProtectionNotification.sys.mjs",
-@@ -9098,6 +9100,13 @@ export class Tabbrowser {
-     aTab,
-     { replaceLastTab = false, extraOptions = null, ...features } = {}
-   ) {
+@@ -7901,6 +7903,13 @@ export class Tabbrowser {
+    *   When true, opens a newtab to prevent the window from closing.
+    */
+   replaceTabWithWindow(aTab, { replaceLastTab = false, ...features } = {}) {
 +    if (
 +      !lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal) &&
 +      lazy.PhoneLayout.isActive()
@@ -1147,43 +1147,6 @@ index 6deb3a24b4a91e151fd33ed1c386543b37fa3d19..9fc9ebccbf88cd2e5538b6919b125aee
      if (this.tabs.length == 1) {
        if (!replaceLastTab) {
          return null;
-diff --git a/browser/components/tabbrowser/content/all-tabs-menu.mjs b/browser/components/tabbrowser/content/all-tabs-menu.mjs
-index cdd38e03370d06fcf3137fd39361bcd51db047fe..97600b76e6fd368ad978cfc2841fdf1b3fe34584 100644
---- a/browser/components/tabbrowser/content/all-tabs-menu.mjs
-+++ b/browser/components/tabbrowser/content/all-tabs-menu.mjs
-@@ -2,7 +2,7 @@
-  * License, v. 2.0. If a copy of the MPL was not distributed with this
-  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
- 
--/* global FirefoxViewHandler, gBrowser, gURLBar, isElementVisible, PanelUI */
-+/* global BrowserCommands, FirefoxViewHandler, gBrowser, gURLBar, isElementVisible, PanelUI */
- 
- const { XPCOMUtils } = ChromeUtils.importESModule(
-   "resource://gre/modules/XPCOMUtils.sys.mjs"
-@@ -51,6 +51,13 @@ export const gTabsPanel = {
-     this._initializedElements = true;
-   },
- 
-+  closeAllTabs() {
-+    BrowserCommands.openTab();
-+    gBrowser.removeAllTabsBut(gBrowser.selectedTab, {
-+      skipWarnAboutClosingTabs: true,
-+    });
-+  },
-+
-   hasHiddenTabsExcludingFxView() {
-     // Exclude Firefox View, see Bug 1880138.
-     return gBrowser.tabs.some(
-@@ -152,6 +159,9 @@ export const gTabsPanel = {
-           );
-           gBrowser.removeAllDuplicateTabs();
-           break;
-+        case "allTabsMenu-closeAllTabs":
-+          this.closeAllTabs();
-+          break;
-         case "allTabsMenu-containerTabsButton":
-           PanelUI.showSubView(this.kElements.containerTabsView, target);
-           break;
 diff --git a/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml b/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml
 index 9a07481b8791f5740eaa2e664af8c499482bfb1e..3151ebc6964dd51bec6609719f0d47bc2bba0575 100644
 --- a/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml
@@ -1203,8 +1166,36 @@ index 9a07481b8791f5740eaa2e664af8c499482bfb1e..3151ebc6964dd51bec6609719f0d47bc
        <toolbarbutton id="allTabsMenu-searchTabs"
                       class="subviewbutton"
                       data-l10n-id="all-tabs-menu-search-all-tabs"
+diff --git a/browser/components/tabbrowser/content/browser-allTabsMenu.js b/browser/components/tabbrowser/content/browser-allTabsMenu.js
+index 6a13c6698beb5e436261841e67db15ca06b45a55..44e9c6acb581a0d5805dbf26bb34948d0c4dfcb9 100644
+--- a/browser/components/tabbrowser/content/browser-allTabsMenu.js
++++ b/browser/components/tabbrowser/content/browser-allTabsMenu.js
+@@ -40,6 +40,13 @@ var gTabsPanel = {
+     this._initializedElements = true;
+   },
+ 
++  closeAllTabs() {
++    BrowserCommands.openTab();
++    gBrowser.removeAllTabsBut(gBrowser.selectedTab, {
++      skipWarnAboutClosingTabs: true,
++    });
++  },
++
+   hasHiddenTabsExcludingFxView() {
+     // Exclude Firefox View, see Bug 1880138.
+     return gBrowser.tabs.some(
+@@ -141,6 +148,9 @@ var gTabsPanel = {
+           );
+           gBrowser.removeAllDuplicateTabs();
+           break;
++        case "allTabsMenu-closeAllTabs":
++          this.closeAllTabs();
++          break;
+         case "allTabsMenu-containerTabsButton":
+           PanelUI.showSubView(this.kElements.containerTabsView, target);
+           break;
 diff --git a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml b/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
-index 022c1605bc85af53d3fd5bb531dd03faef4b3925..9ffa6cf4e383ffbea3b54cc7e5cd211bf010cdcc 100644
+index c5ad24c258ce44272ec2c997e2e5f52964433c9b..2795a1a04fc77fd18a1ea1025bcc22079ea3df4c 100644
 --- a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
 +++ b/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
 @@ -8,6 +8,7 @@
@@ -1216,7 +1207,7 @@ index 022c1605bc85af53d3fd5bb531dd03faef4b3925..9ffa6cf4e383ffbea3b54cc7e5cd211b
    <panelmultiview id="full-page-translations-panel-multiview"
                    mainViewId="full-page-translations-panel-view-default">
 diff --git a/browser/components/translations/content/selectTranslationsPanel.inc.xhtml b/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
-index 2b32c73cab3c18855216c9c44bde0ac8381e4766..476de1867ca23cc437762680aed148a781801bfb 100644
+index 997a51c45b078c26d730f14cf6b8397a70c16b01..d4d904904f4ad382f5893b5eff9404ce29fc0ea5 100644
 --- a/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
 +++ b/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
 @@ -10,6 +10,7 @@
@@ -1228,10 +1219,10 @@ index 2b32c73cab3c18855216c9c44bde0ac8381e4766..476de1867ca23cc437762680aed148a7
      <html:div role="document"
                aria-labelledby="select-translations-panel-header"
 diff --git a/browser/extensions/newtab/content-src/components/Base/_Grid.scss b/browser/extensions/newtab/content-src/components/Base/_Grid.scss
-index 4b86e702d2e97e59055fb2dc92a5e8f42ad59538..72c8af18ebdd1866ab291dfe429735e9441c4104 100644
+index b21d7f9de5b6c3060f82c6b70eed1b94b37c0972..8eb5a7d6e303edaa95fac05f93cc768c9c2278db 100644
 --- a/browser/extensions/newtab/content-src/components/Base/_Grid.scss
 +++ b/browser/extensions/newtab/content-src/components/Base/_Grid.scss
-@@ -459,6 +459,28 @@
+@@ -426,6 +426,28 @@
    container-name: component;
  }
  
@@ -1261,7 +1252,7 @@ index 4b86e702d2e97e59055fb2dc92a5e8f42ad59538..72c8af18ebdd1866ab291dfe429735e9
  .nova-enabled .col-1 {
    grid-column: span 1;
 diff --git a/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss b/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
-index ed8e0e1f4d50a79ac60eb7e4677f093f409e69e7..129941700ed26ac453dba3a803705e09881cea2d 100644
+index 8368c44ef7458b5481317cb67149da2d5bd7016a..2862f3eec14a28244de19c8830a872a461794b10 100644
 --- a/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
 +++ b/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
 @@ -29,6 +29,11 @@
@@ -1296,24 +1287,24 @@ index 78b159bb6a67bd0360dd72063fd048865b24add8..1b9745d8b75750a7a850b2986e2a33e0
    .label = New Container Tab
  
 diff --git a/browser/locales/en-US/browser/appmenu.ftl b/browser/locales/en-US/browser/appmenu.ftl
-index d812fff2c924063fc251f0e3b45c69870e2d5be4..3babff833905e482e21b017b323398befecacc6e 100644
+index 89a89afc7d1e56f918df1910782df285fa19c59f..253268527af273fae1e7e0ccc7e2e54cf868fc34 100644
 --- a/browser/locales/en-US/browser/appmenu.ftl
 +++ b/browser/locales/en-US/browser/appmenu.ftl
-@@ -64,6 +64,8 @@ appmenuitem-more-tools =
-     .label = More Tools
- appmenuitem-help =
-     .label = Help
+@@ -65,6 +65,8 @@ appmenuitem-more-tools =
+ # Menu combining the previous "Help" menu and report broken site
+ appmenuitem-help-and-report =
+     .label = Help and Report
 +appmenuitem-close-menu =
 +    .label = Close menu
  appmenuitem-exit2 =
      .label =
          { PLATFORM() ->
 diff --git a/browser/locales/en-US/browser/browserContext.ftl b/browser/locales/en-US/browser/browserContext.ftl
-index a0aa4da18a18fb5ccf50085a60f362b38866f897..1f040d0cd3245f6e115f86f0726ea0f2c9e750fa 100644
+index 4f065ffbaf812c27acef16735974cd3b0348917f..a2acaa8a23c3b472e06a1af9e73ff7b210044b6f 100644
 --- a/browser/locales/en-US/browser/browserContext.ftl
 +++ b/browser/locales/en-US/browser/browserContext.ftl
-@@ -159,6 +159,15 @@ main-context-menu-open-link-new-tab-2 =
-     .label = Open in New Tab
+@@ -137,6 +137,15 @@ main-context-menu-open-link-new-tab =
+     .label = Open Link in New Tab
      .accesskey = T
  
 +main-context-menu-open-link-background-tab =
@@ -1325,11 +1316,11 @@ index a0aa4da18a18fb5ccf50085a60f362b38866f897..1f040d0cd3245f6e115f86f0726ea0f2
 +main-context-menu-select-text =
 +    .label = Select Text
 +
- main-context-menu-open-link-split-view-2 =
-     .label = Open in Split View
+ main-context-menu-open-link-split-view =
+     .label = Open Link in Split View
      .accesskey = M
 diff --git a/browser/themes/shared/jar.inc.mn b/browser/themes/shared/jar.inc.mn
-index f20540f39689aa7ab926805d609ea532d1863ce4..7d3567b787dfe319d6c04e9a72d67828adb28374 100644
+index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e768938b70f 100644
 --- a/browser/themes/shared/jar.inc.mn
 +++ b/browser/themes/shared/jar.inc.mn
 @@ -20,6 +20,7 @@
@@ -1777,10 +1768,10 @@ index 0000000000000000000000000000000000000000..84aed95932fae6e9c90f031c3ba353cd
 +  }
 +}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
-index 1b5fe9e7005ab5fb81ad8c844d8547dee1140386..a47b5d193266a2b7ca86295754a06e2afb713278 100644
+index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..4b830004b712df73f5763544c511f040a96d6d68 100644
 --- a/browser/themes/shared/preferences/preferences.css
 +++ b/browser/themes/shared/preferences/preferences.css
-@@ -59,6 +59,10 @@
+@@ -69,6 +69,10 @@
    @media (max-width: 950px) {
      width: auto;
    }
@@ -1791,7 +1782,7 @@ index 1b5fe9e7005ab5fb81ad8c844d8547dee1140386..a47b5d193266a2b7ca86295754a06e2a
  }
  
  #search-container {
-@@ -94,6 +98,10 @@
+@@ -109,6 +113,10 @@
    @media (max-width: 950px) {
      padding-inline: var(--space-medium);
    }
@@ -1803,7 +1794,7 @@ index 1b5fe9e7005ab5fb81ad8c844d8547dee1140386..a47b5d193266a2b7ca86295754a06e2a
  
  .pane-container {
 diff --git a/gfx/layers/apz/util/APZEventState.cpp b/gfx/layers/apz/util/APZEventState.cpp
-index 84bf69103770664813dcba94b334c5968a92ac8e..acc0cca477f4f8ad0e57c303e58dd2b71306c9d8 100644
+index dc8fe69c06ba5503ca4c6dcc772909705ea1f7fe..602a277ef09d93b12cbe26e936762f6b9229e2ab 100644
 --- a/gfx/layers/apz/util/APZEventState.cpp
 +++ b/gfx/layers/apz/util/APZEventState.cpp
 @@ -17,6 +17,7 @@
@@ -1832,7 +1823,7 @@ index 84bf69103770664813dcba94b334c5968a92ac8e..acc0cca477f4f8ad0e57c303e58dd2b7
  
    APZES_LOG("Contextmenu event %s\n", ToString(preventDefaultResult).c_str());
    if (preventDefaultResult != PreventDefaultResult::No) {
-@@ -182,6 +186,7 @@ void APZEventState::ProcessLongTap(PresShell* aPresShell,
+@@ -196,6 +200,7 @@ void APZEventState::ProcessLongTap(PresShell* aPresShell,
        // can be opened anywhere even if, for example, there's no link under the
        // touch point. So we can assume that "not preventDefault" means a context
        // menu is open.
@@ -1841,10 +1832,10 @@ index 84bf69103770664813dcba94b334c5968a92ac8e..acc0cca477f4f8ad0e57c303e58dd2b7
  #endif
    // Assuming that contextmenuOpen=true here means a context menu was opened, it
 diff --git a/layout/xul/nsMenuPopupFrame.cpp b/layout/xul/nsMenuPopupFrame.cpp
-index 885c6c6a05904d265adf425741c9eb0ed19cacad..18e7eda54c65a3660f06ef85b25aa7ee7aa4d133 100644
+index 48257a264ee0a5e42bcbbe2f37c26d6ec91aa32d..ea0608b4d6228d4e5cc64ca527c425b6d153f84a 100644
 --- a/layout/xul/nsMenuPopupFrame.cpp
 +++ b/layout/xul/nsMenuPopupFrame.cpp
-@@ -22,6 +22,7 @@
+@@ -24,6 +24,7 @@
  #include "mozilla/ReflowInput.h"
  #include "mozilla/ScrollContainerFrame.h"
  #include "mozilla/Services.h"
@@ -1852,7 +1843,7 @@ index 885c6c6a05904d265adf425741c9eb0ed19cacad..18e7eda54c65a3660f06ef85b25aa7ee
  #include "mozilla/dom/BrowserParent.h"
  #include "mozilla/dom/Document.h"
  #include "mozilla/dom/Element.h"
-@@ -1820,7 +1821,8 @@ Maybe<nsRect> nsMenuPopupFrame::GetConstraintRect(
+@@ -1868,7 +1869,8 @@ Maybe<nsRect> nsMenuPopupFrame::GetConstraintRect(
      // constrain them to the window area, see bug 1941237.
      // TODO(emilio, stransky): Do we want to constrain other popups to the
      // window area, if the window is big enough or maximized?
@@ -1863,7 +1854,7 @@ index 885c6c6a05904d265adf425741c9eb0ed19cacad..18e7eda54c65a3660f06ef85b25aa7ee
      }
    } else {
 diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
-index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239da6e0f973 100644
+index 78cadd5a68082a41a3346790395c2ef39fa30b0e..e6880a510a5a02758aca5453360dbf4f175d0c58 100644
 --- a/modules/libpref/init/StaticPrefList.yaml
 +++ b/modules/libpref/init/StaticPrefList.yaml
 @@ -716,6 +716,13 @@
@@ -1880,7 +1871,7 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
  - name: apz.max_tap_time
    type: RelaxedAtomicInt32
    value: 300
-@@ -4185,6 +4192,13 @@
+@@ -4098,6 +4105,13 @@
    value: false
    mirror: always
  
@@ -1894,7 +1885,7 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
  # Timeout clamp in ms for timeouts we clamp.
  - name: dom.min_timeout_value
    type: RelaxedAtomicInt32
-@@ -8182,6 +8196,13 @@
+@@ -8025,6 +8039,13 @@
    mirror: once
  #endif
  
@@ -1908,7 +1899,7 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
  # [Windows] Whether registry FontSubstitutes entries are used unconditionally,
  # or only if the original font is not available.
  #if defined(XP_WIN)
-@@ -21910,6 +21931,28 @@
+@@ -21570,6 +21591,28 @@
    value: true
    mirror: always
  
@@ -1937,7 +1928,7 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
  #ifdef MOZ_WAYLAND
  - name: widget.wayland.fractional-scale.enabled
    type: bool
-@@ -21954,6 +21997,14 @@
+@@ -21614,12 +21657,28 @@
    value: true
    mirror: once
  
@@ -1952,10 +1943,10 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
  # Use native D&D session type on Wayland instead of Gtk.
  # Recently disabled due compositor bugs (Bug 2046911).
  - name: widget.wayland.native-data-session
-@@ -21961,6 +22012,14 @@
+   type: bool
    value: false
    mirror: once
- 
++
 +# Let Gtk offer the clipboard to a clipboard manager (SAVE_TARGETS). GDK then
 +# sets the same wl_data_source twice, which some compositors (Qt/lipstick)
 +# answer by cancelling the source, so the copied data is lost.
@@ -1963,15 +1954,14 @@ index 4f5f6918e65ddd295dba7afeb458fe46f34deb79..c2499ba596fc52db46f5d20dd3c1239d
 +  type: bool
 +  value: true
 +  mirror: always
-+
- # Use native D&D popups with layered rendering.
- # Recently disabled due Mutter compositor bug
- # https://gitlab.gnome.org/GNOME/mutter/-/work_items/5207
+ #endif
+ 
+ #ifdef MOZ_WIDGET_GTK
 diff --git a/toolkit/themes/shared/aboutReader.css b/toolkit/themes/shared/aboutReader.css
-index 9e5ee5fae99b3f204570a6e96d2e2d887e88bb1d..b699f26da343260a707db17cb036febdb4619318 100644
+index 63e1df584bd7396b7dff6d230c1a2b9aad2c90d6..0f1377bf88f4f5e87dd0aec652b1c078f62031fa 100644
 --- a/toolkit/themes/shared/aboutReader.css
 +++ b/toolkit/themes/shared/aboutReader.css
-@@ -596,7 +596,7 @@ body.hcm .color-scheme-buttons {
+@@ -594,7 +594,7 @@ body.hcm .color-scheme-buttons {
  #text-layout-controls {
    display: flex;
    flex-direction: column;
@@ -1980,7 +1970,7 @@ index 9e5ee5fae99b3f204570a6e96d2e2d887e88bb1d..b699f26da343260a707db17cb036febd
    padding: var(--space-small) var(--space-large);
    max-height: calc(100vh - 7em);
    overflow-y: auto;
-@@ -817,7 +817,7 @@ label[for="text-alignment-buttons"] {
+@@ -815,7 +815,7 @@ label[for="text-alignment-buttons"] {
  
  #color-controls {
    padding-block: var(--space-small);
@@ -1989,7 +1979,7 @@ index 9e5ee5fae99b3f204570a6e96d2e2d887e88bb1d..b699f26da343260a707db17cb036febd
  }
  
  #about-reader-colors-menu-header {
-@@ -1098,6 +1098,7 @@ pre {
+@@ -1096,6 +1096,7 @@ pre {
  
  .moz-reader-content pre {
    white-space: pre-wrap;

@@ -22,6 +22,7 @@
 0003-build-sandbox-glxtest-fixes.patch browser/app/nsBrowserApp.cpp
 0003-build-sandbox-glxtest-fixes.patch security/sandbox/linux/SandboxFilter.cpp
 0003-build-sandbox-glxtest-fixes.patch toolkit/xre/gfxtest/glxtest.cpp
+0003-build-sandbox-glxtest-fixes.patch widget/gtk/BufferSurface.cpp
 
 0004-phone-layout-ui.patch browser/app/profile/firefox.js
 0004-phone-layout-ui.patch browser/components/customizableui/CustomizableUI.sys.mjs

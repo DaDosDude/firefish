@@ -1,8 +1,20 @@
+diff --git a/widget/gtk/BufferSurface.cpp b/widget/gtk/BufferSurface.cpp
+index caf62b90e5ef4493da4e3475678418d129c1de25..bbc034fe48a0d0b420e9b660cb325db60fba743c 100644
+--- a/widget/gtk/BufferSurface.cpp
++++ b/widget/gtk/BufferSurface.cpp
+@@ -18,6 +18,7 @@
+ #include "GLContextProvider.h"
+ #include "ScopedGLHelpers.h"
+ #include "mozilla/widget/DMABufDevice.h"
++#include "WidgetUtilsGtk.h"
+ 
+ using namespace mozilla;
+ using namespace mozilla::widget;
 diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
-index cd9101506ff45bc441e66aa1d7ab9f64ed65a7ef..af6f9dd6e115eda0fd78037df7e89fb099c3386f 100644
+index 375d8f97d6297a2ec537a8c06dbd17024d658739..6447faeebdd90c5fb666f294f59117354342ae16 100644
 --- a/widget/gtk/moz.build
 +++ b/widget/gtk/moz.build
-@@ -127,6 +127,7 @@ SOURCES += [
+@@ -116,6 +116,7 @@ SOURCES += [
      "MediaKeysEventSourceFactory.cpp",
      "nsNativeThemeGTK.cpp",  # conflicts with X11 headers
      "nsWindow.cpp",  # conflicts with X11 headers
@@ -10,7 +22,7 @@ index cd9101506ff45bc441e66aa1d7ab9f64ed65a7ef..af6f9dd6e115eda0fd78037df7e89fb0
  ]
  
  if CONFIG["MOZ_WAYLAND"]:
-@@ -144,6 +145,7 @@ if CONFIG["MOZ_WAYLAND"]:
+@@ -133,6 +134,7 @@ if CONFIG["MOZ_WAYLAND"]:
      SOURCES += [
          "nsWindowWayland.cpp",  # conflicts with X11 headers
          "nsWindowWaylandGtk.cpp",  # conflicts with X11 headers
@@ -19,10 +31,10 @@ index cd9101506ff45bc441e66aa1d7ab9f64ed65a7ef..af6f9dd6e115eda0fd78037df7e89fb0
      ]
      SOURCE_HEADERS += [
 diff --git a/widget/gtk/nsWindow.cpp b/widget/gtk/nsWindow.cpp
-index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f526e32bee 100644
+index 5cc1786a21781a228603cd30e79a31757b45c10a..97524e40f2d2218835e88127ab6a534f00049117 100644
 --- a/widget/gtk/nsWindow.cpp
 +++ b/widget/gtk/nsWindow.cpp
-@@ -182,8 +182,7 @@ constexpr gint kEvents =
+@@ -183,8 +183,7 @@ constexpr gint kEvents =
      GDK_PROPERTY_CHANGE_MASK;
  
  /* utility functions */
@@ -32,7 +44,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
  static bool is_drag_threshold_exceeded(GdkEvent* aEvent);
  static GtkWidget* get_gtk_widget_for_gdk_window(GdkWindow* window);
  static GdkCursor* get_gtk_cursor(nsCursor aCursor);
-@@ -562,6 +561,12 @@ void nsWindow::Destroy() {
+@@ -563,6 +562,12 @@ void nsWindow::Destroy() {
  
    mIsDestroyed = true;
    mCreated = false;
@@ -45,7 +57,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
  
    DestroyNative();
  
-@@ -3119,7 +3124,7 @@ void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {
+@@ -3281,7 +3286,7 @@ void nsWindow::OnContainerFocusOutEvent(GdkEventFocus* aEvent) {
      }();
  
      if (shouldRollupMenus) {
@@ -54,7 +66,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
      }
  
      if (RefPtr pm = nsXULPopupManager::GetInstance()) {
-@@ -3539,17 +3544,29 @@ void nsWindow::OnWindowStateEvent(GtkWidget* aWidget,
+@@ -3701,17 +3706,29 @@ void nsWindow::OnWindowStateEvent(GtkWidget* aWidget,
      return;
    }
  
@@ -87,7 +99,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
      LOG("\tMaximized\n");
      mSizeMode = nsSizeMode_Maximized;
  #ifdef ACCESSIBILITY
-@@ -3893,6 +3910,9 @@ void nsWindow::OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
+@@ -4060,6 +4077,9 @@ void nsWindow::OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
  gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
    LOG("OnTouchEvent: x=%.2f y=%.2f type=%d\n", aEvent->x, aEvent->y,
        aEvent->type);
@@ -97,7 +109,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
    if (!mHandleTouchEvent) {
      // If a popup window was spawned (e.g. as the result of a long-press)
      // and touch events got diverted to that window within a touch sequence,
-@@ -3908,6 +3928,12 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
+@@ -4075,6 +4095,12 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
      return FALSE;
    }
  
@@ -110,7 +122,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
    EventMessage msg;
    switch (aEvent->type) {
      case GDK_TOUCH_BEGIN:
-@@ -5247,6 +5273,7 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
+@@ -5414,6 +5440,7 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
        return NS_ERROR_NOT_AVAILABLE;
      }
  
@@ -118,7 +130,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
      gtk_window_unfullscreen(GTK_WINDOW(mShell));
  
      if (mPiPType == PiPType::MediaPiP && gUseAspectRatio) {
-@@ -5255,10 +5282,57 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
+@@ -5422,10 +5449,57 @@ nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
      }
    }
  
@@ -176,7 +188,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
  void nsWindow::SetWindowDecoration(BorderStyle aStyle) {
    LOG("nsWindow::SetWindowDecoration() Border style %x\n", int(aStyle));
  
-@@ -5400,8 +5474,7 @@ nsWindow* nsWindow::FromGdkWindow(GdkWindow* window) {
+@@ -5567,8 +5641,7 @@ nsWindow* nsWindow::FromGdkWindow(GdkWindow* window) {
    return static_cast<nsWindow*>(user_data);
  }
  
@@ -186,7 +198,7 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
    GdkWindow* window = aWindow;
    if (!window) {
      return false;
-@@ -5438,6 +5511,14 @@ static bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX,
+@@ -5605,6 +5678,14 @@ static bool is_mouse_in_window(GdkWindow* aWindow, gdouble aMouseX,
    gint margin = 0;
    if (nsWindow* w = nsWindow::FromGdkWindow(aWindow)) {
      margin = w->GetInputRegionMarginInGdkCoords();
@@ -202,10 +214,10 @@ index 35b7730ae4ac25b3d8f44390db80fa55edc0cf34..9879dbca85f3a230bf0fbdfa8f9998f5
  
    x += margin;
 diff --git a/widget/gtk/nsWindow.h b/widget/gtk/nsWindow.h
-index d669f9951be60121ae7ae2da1113bf815650e022..c3d5e3766197cbcfb0b6a904778583ab32347f86 100644
+index 7ca6a9fc7a633984913ae23594477ab6130fa5db..1c6775c92f7235798668e2ecf5e35c129f8976cb 100644
 --- a/widget/gtk/nsWindow.h
 +++ b/widget/gtk/nsWindow.h
-@@ -330,8 +330,13 @@ class nsWindow : public nsIWidget {
+@@ -328,8 +328,13 @@ class nsWindow : public nsIWidget {
  
    void OnVisibilityNotifyEvent(GdkVisibilityState aState);
    void OnWindowStateEvent(GtkWidget* aWidget, GdkEventWindowState* aEvent);
@@ -219,7 +231,7 @@ index d669f9951be60121ae7ae2da1113bf815650e022..c3d5e3766197cbcfb0b6a904778583ab
    gboolean OnTouchpadPinchEvent(GdkEventTouchpadPinch* aEvent);
    void OnTouchpadHoldEvent(GdkTouchpadGesturePhase aPhase, guint aTime,
                             uint32_t aFingers);
-@@ -645,6 +650,9 @@ class nsWindow : public nsIWidget {
+@@ -637,6 +642,9 @@ class nsWindow : public nsIWidget {
    GtkWidget* mShell = nullptr;
    MozContainer* mContainer = nullptr;
    GdkWindow* mGdkWindow = nullptr;
@@ -229,7 +241,7 @@ index d669f9951be60121ae7ae2da1113bf815650e022..c3d5e3766197cbcfb0b6a904778583ab
    // mEGLWindow is owned by WaylandSurface or it's X11 ID.
    void* mEGLWindow = nullptr;
  #ifdef MOZ_WAYLAND
-@@ -667,6 +675,10 @@ class nsWindow : public nsIWidget {
+@@ -659,6 +667,10 @@ class nsWindow : public nsIWidget {
    // there's a request to change the size mode in progress.
    nsSizeMode mLastSizeModeRequest = nsSizeMode_Normal;
    nsSizeMode mLastSizeModeBeforeFullscreen = nsSizeMode_Normal;

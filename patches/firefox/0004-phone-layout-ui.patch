@@ -1,5 +1,5 @@
 diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
-index a0c25548f9b316a21a7ef098fd30b4ce6c1ecdcf..011265a0d0a13bc8f3060458b31c1e1bc9f949c4 100644
+index cf1a2392c553c747f75a01560f615b240a572831..1d50b83d0fa7cc9fa6f503ea2a299fe6fbe6ea82 100644
 --- a/browser/app/profile/firefox.js
 +++ b/browser/app/profile/firefox.js
 @@ -265,6 +265,16 @@ pref("browser.uitour.surveyDuration", 7200);
@@ -20,7 +20,7 @@ index a0c25548f9b316a21a7ef098fd30b4ce6c1ecdcf..011265a0d0a13bc8f3060458b31c1e1b
  // while the user is in a touch environment (such as Windows tablet mode).
  // The effective default is derived at startup from browser.nova.enabled (see
 diff --git a/browser/components/customizableui/CustomizableUI.sys.mjs b/browser/components/customizableui/CustomizableUI.sys.mjs
-index 07d46bd98d346c28334370299707439c043b9b60..20b2bdd51e4f07aced9c49d81c30aec32d5f0dfc 100644
+index 5fbe159bff42e3ca0f068326e1228f03267cf57b..656e997987397ebd2a8d29c5abe0294fa22b7c6f 100644
 --- a/browser/components/customizableui/CustomizableUI.sys.mjs
 +++ b/browser/components/customizableui/CustomizableUI.sys.mjs
 @@ -16,6 +16,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -32,7 +32,7 @@ index 07d46bd98d346c28334370299707439c043b9b60..20b2bdd51e4f07aced9c49d81c30aec3
    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
    ShortcutUtils: "resource://gre/modules/ShortcutUtils.sys.mjs",
  });
-@@ -383,6 +385,10 @@ var CustomizableUIInternal = {
+@@ -377,6 +379,10 @@ var CustomizableUIInternal = {
        lazy.resetPBMToolbarButtonEnabled ? "reset-pbm-toolbar-button" : null,
        lazy.fireButtonEnabled ? "fire-button" : null,
      ].filter(name => name);
@@ -43,7 +43,7 @@ index 07d46bd98d346c28334370299707439c043b9b60..20b2bdd51e4f07aced9c49d81c30aec3
  
      this.registerArea(
        CustomizableUI.AREA_NAVBAR,
-@@ -416,14 +422,17 @@ var CustomizableUIInternal = {
+@@ -410,14 +416,17 @@ var CustomizableUIInternal = {
        CustomizableUI.AREA_TABSTRIP,
        {
          type: CustomizableUI.TYPE_TOOLBAR,
@@ -69,7 +69,7 @@ index 07d46bd98d346c28334370299707439c043b9b60..20b2bdd51e4f07aced9c49d81c30aec3
          verticalTabsDefaultPlacements: [],
          defaultCollapsed: null,
        },
-@@ -551,6 +560,8 @@ var CustomizableUIInternal = {
+@@ -545,6 +554,8 @@ var CustomizableUIInternal = {
        return;
      }
  
@@ -78,7 +78,7 @@ index 07d46bd98d346c28334370299707439c043b9b60..20b2bdd51e4f07aced9c49d81c30aec3
      let currentVersion = gSavedState.currentVersion;
      for (let [id, widget] of gPalette) {
        if (widget.defaultArea) {
-@@ -8360,7 +8371,8 @@ class OverflowableToolbar {
+@@ -8249,7 +8260,8 @@ class OverflowableToolbar {
     *   Resolves once any movement of toolbar items has completed.
     */
    async #checkOverflow() {
@@ -500,19 +500,19 @@ index 0000000000000000000000000000000000000000..18fae826ed549830ee387a5ead35349a
 +  },
 +};
 diff --git a/browser/components/tabbrowser/content/tabs.mjs b/browser/components/tabbrowser/content/tabs.mjs
-index 12a9e4afde7a72561b3cffc4c8b08a615aba6143..f051ddd50a010894ac1278c94a2e9919212f96a7 100644
+index 8eb1b924c40b5d6e23bbaee8ff3551e66eb3a18b..0edd258481ecb01a8912159e87f3bf993dd6e525 100644
 --- a/browser/components/tabbrowser/content/tabs.mjs
 +++ b/browser/components/tabbrowser/content/tabs.mjs
-@@ -26,6 +26,8 @@ const lazy = XPCOMUtils.declareLazy({
-   CustomTitlebar: "moz-src:///browser/modules/CustomTitlebar.sys.mjs",
+@@ -25,6 +25,8 @@ const lazy = XPCOMUtils.declareLazy({
+     "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
    NewTabPagePreloading:
      "moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs",
 +  PhoneLayout:
 +    "moz-src:///browser/components/customizableui/PhoneLayout.sys.mjs",
    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
-   ShortcutUtils: "resource://gre/modules/ShortcutUtils.sys.mjs",
    showTabHoverPreview: {
-@@ -60,6 +62,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
+     pref: "browser.tabs.hoverPreview.enabled",
+@@ -58,6 +60,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
  
      this.addEventListener("TabSelect", this);
      this.addEventListener("TabClose", this);
@@ -520,7 +520,7 @@ index 12a9e4afde7a72561b3cffc4c8b08a615aba6143..f051ddd50a010894ac1278c94a2e9919
      this.addEventListener("TabAttrModified", this);
      this.addEventListener("TabHide", this);
      this.addEventListener("TabShow", this);
-@@ -296,10 +299,16 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
+@@ -301,10 +304,16 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
        this._invalidateCachedVisibleTabs();
      }
      this._handleTabSelect();
@@ -538,7 +538,7 @@ index 12a9e4afde7a72561b3cffc4c8b08a615aba6143..f051ddd50a010894ac1278c94a2e9919
  
    on_TabAttrModified(event) {
 diff --git a/browser/modules/BrowserWindowTracker.sys.mjs b/browser/modules/BrowserWindowTracker.sys.mjs
-index 16034ffd74834337e039acffa405306c3ab57c90..c737646e0b1c73c635b94f772385aa011e9f16da 100644
+index d90f63e373a7cdc7caee4ff5b9d94a5a57febece..a2a848bbb67a3cdfed13089f2f0643e75f63c175 100644
 --- a/browser/modules/BrowserWindowTracker.sys.mjs
 +++ b/browser/modules/BrowserWindowTracker.sys.mjs
 @@ -22,6 +22,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -550,7 +550,7 @@ index 16034ffd74834337e039acffa405306c3ab57c90..c737646e0b1c73c635b94f772385aa01
    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
  });
  
-@@ -346,6 +348,14 @@ export const BrowserWindowTracker = {
+@@ -345,6 +347,14 @@ export const BrowserWindowTracker = {
        fission = undefined,
      } = options;
  
@@ -566,7 +566,7 @@ index 16034ffd74834337e039acffa405306c3ab57c90..c737646e0b1c73c635b94f772385aa01
  
      let windowFeatures = "chrome,dialog=no";
 diff --git a/browser/modules/URILoadingHelper.sys.mjs b/browser/modules/URILoadingHelper.sys.mjs
-index 5d6e1495eedd9edfd089b5a31039675447f15f6b..b94b55f2235212c480ca42dbb7200db12d311507 100644
+index a809517f28fa8eb4b37147009fe769bac38b1242..2214e70950f5a9a485036039ba04fbd5661a6892 100644
 --- a/browser/modules/URILoadingHelper.sys.mjs
 +++ b/browser/modules/URILoadingHelper.sys.mjs
 @@ -11,6 +11,8 @@ const lazy = {};
@@ -578,7 +578,7 @@ index 5d6e1495eedd9edfd089b5a31039675447f15f6b..b94b55f2235212c480ca42dbb7200db1
    UrlbarSession: "moz-src:///browser/components/urlbar/UrlbarSession.sys.mjs",
  });
  
-@@ -563,6 +565,16 @@ export const URILoadingHelper = {
+@@ -544,6 +546,16 @@ export const URILoadingHelper = {
        return;
      }
  
@@ -596,18 +596,18 @@ index 5d6e1495eedd9edfd089b5a31039675447f15f6b..b94b55f2235212c480ca42dbb7200db1
      let w = this._resolveInitialTargetWindow(
        where,
 diff --git a/browser/themes/shared/browser-shared.css b/browser/themes/shared/browser-shared.css
-index 6aac596d430e76c17859dfa963b71e0af696026a..c0c67d04e21f0d73b7dc7c9daf07181a47cfa18a 100644
+index 541cd544e77b8d19e63646b02a5cf53c52e0495e..44ca034c76046b1e1f8d78322dcc205206146993 100644
 --- a/browser/themes/shared/browser-shared.css
 +++ b/browser/themes/shared/browser-shared.css
-@@ -37,6 +37,7 @@
+@@ -34,6 +34,7 @@
+ @import url("chrome://browser/skin/customizableui/customizeMode.css");
  @import url("chrome://browser/skin/UITour.css");
  @import url("chrome://browser/skin/formautofill-notification.css");
- @import url("chrome://browser/skin/windowLock.css");
 +@import url("chrome://browser/skin/phone-layout.css");
  
  :root,
  body {
-@@ -60,6 +61,11 @@ body {
+@@ -57,6 +58,11 @@ body {
      --window-controls-size: 115px;
    }
  

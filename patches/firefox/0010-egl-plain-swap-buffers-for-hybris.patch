@@ -1,5 +1,5 @@
 diff --git a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
-index 70fec4302d6bbb17ddfb0dcc086d6f5071b19720..1bce1dbba673099d60ddf6ec6fe4aa7c1e3eea1d 100644
+index d128fc69d484ff47368e0e226b2ca6dea2a5d2ec..586a55cd162c239a4501015a3e0dffb2f3d4b42a 100644
 --- a/gfx/gl/GLContextProviderEGL.cpp
 +++ b/gfx/gl/GLContextProviderEGL.cpp
 @@ -515,7 +515,12 @@ bool GLContextEGL::SwapBuffers() {

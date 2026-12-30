@@ -1071,10 +1071,10 @@ index f393cf7941d7ee888800c744556c36b3d7a16fb9..7f48109225375776b3fc4ae85d0d3154
          'cid': '{4364de1a-798e-419c-a6f5-ca28866b6d5f}',
          'contract_ids': ['@mozilla.org/parent/colorpicker;1'],
 diff --git a/widget/gtk/wayland/moz.build b/widget/gtk/wayland/moz.build
-index 9c0c882699dd139b7961a666a7df8f4082b03698..2546ee8d7d004ccf31f24c3f2121da07078f4a0d 100644
+index 612886215224daa0ebd7a6c12fe11d95c20d64bb..feb7778825aa80dbdfe0ac09f6cf4f01f0ad1290 100644
 --- a/widget/gtk/wayland/moz.build
 +++ b/widget/gtk/wayland/moz.build
-@@ -17,6 +17,7 @@ SOURCES += [
+@@ -16,6 +16,7 @@ SOURCES += [
      "pointer-constraints-unstable-v1-protocol.c",
      "pointer-gestures-unstable-v1-protocol.c",
      "primary-selection-unstable-v1-protocol.c",
@@ -1082,7 +1082,7 @@ index 9c0c882699dd139b7961a666a7df8f4082b03698..2546ee8d7d004ccf31f24c3f2121da07
      "relative-pointer-unstable-v1-protocol.c",
      "viewporter-protocol.c",
      "xdg-activation-v1-protocol.c",
-@@ -39,6 +40,7 @@ EXPORTS.mozilla.widget += [
+@@ -37,6 +38,7 @@ EXPORTS.mozilla.widget += [
      "pointer-constraints-unstable-v1-client-protocol.h",
      "pointer-gestures-unstable-v1-client-protocol.h",
      "primary-selection-unstable-v1-client-protocol.h",
@@ -1425,10 +1425,10 @@ index 0000000000000000000000000000000000000000..ae48962d4985425df780027c8f9a9164
 +};
 +
 diff --git a/widget/moz.build b/widget/moz.build
-index 3e2105ee14212bca56344ea7342322c34d625795..214865d9e86d2447a52b4e4242077f6b4fc79ef1 100644
+index 793766ff748a4ec67560059fe9211254230d9090..d4733cf2d9359f2093dde213e8d829ec75ab2c85 100644
 --- a/widget/moz.build
 +++ b/widget/moz.build
-@@ -77,6 +77,7 @@ elif toolkit == "gtk":
+@@ -74,6 +74,7 @@ elif toolkit == "gtk":
      XPIDL_SOURCES += [
          "nsIApplicationChooser.idl",
          "nsIGtkTaskbarProgress.idl",
