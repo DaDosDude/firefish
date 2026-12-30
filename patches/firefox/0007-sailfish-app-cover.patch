@@ -1,9 +1,9 @@
 diff --git a/browser/components/customizableui/PhoneCover.sys.mjs b/browser/components/customizableui/PhoneCover.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de1242dbc25d
+index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007e7548d6d
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneCover.sys.mjs
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,413 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -96,6 +96,7 @@ index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de12
 +    for (let type of TAB_EVENTS) {
 +      win.addEventListener(type, entry);
 +    }
++    entry.watchFullscreen();
 +    entry.scheduleUpdate(0);
 +  },
 +
@@ -113,6 +114,7 @@ index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de12
 +      win.removeEventListener(type, entry);
 +    }
 +    win.clearTimeout(entry.timer);
++    entry.fullscreenObserver.disconnect();
 +    entry.cover.shutdown();
 +    entry.cover = entry.timer = null;
 +    entry.icons.clear();
@@ -172,6 +174,23 @@ index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de12
 +      return;
 +    }
 +    this.scheduleUpdate(UPDATE_DELAY_MS);
++  }
++
++  /**
++   * Tells the home screen when a page (a video) is shown full screen.
++   */
++  watchFullscreen() {
++    let root = this.win.document.documentElement;
++    this.fullscreenObserver = new this.win.MutationObserver(() => {
++      try {
++        this.cover?.setFullscreenContent(root.hasAttribute("inDOMFullscreen"));
++      } catch (e) {
++        console.error("PhoneCover fullscreen failed", e);
++      }
++    });
++    this.fullscreenObserver.observe(root, {
++      attributeFilter: ["inDOMFullscreen"],
++    });
 +  }
 +
 +  scheduleUpdate(delay) {
@@ -400,10 +419,10 @@ index 0000000000000000000000000000000000000000..d91258aed6930731351277bad760de12
 +}
 diff --git a/widget/gtk/SailfishCover.cpp b/widget/gtk/SailfishCover.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..044338b732891fd364df0aaa8d74396de71e57ca
+index 0000000000000000000000000000000000000000..8c3229ec1dce75fa92cacaa558bff9f7c0f06fe1
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.cpp
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,578 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -684,12 +703,29 @@ index 0000000000000000000000000000000000000000..044338b732891fd364df0aaa8d74396d
 +  SetStringProperty(mMainSurface, "SAILFISH_COVER_WINDOW",
 +                    nsPrintfCString("__winref:%u", mCoverWinId));
 +  SetBoolProperty(mMainSurface, "SAILFISH_HAVE_COVER", true);
++  if (mFullscreenContent) {
++    SetBoolProperty(mMainSurface, "FULLSCREEN_CONTENT", true);
++  }
 +  if (mWithAction && !mActionName.IsEmpty()) {
 +    nsAutoCString action(mActionName);
 +    action.AppendLiteral("\ntrigger\n0\nimage://theme/icon-cover-new\n0");
 +    SetStringProperty(mMainSurface, "_APP_COVER_ACTION", action);
 +  }
 +  SLOG("main window tagged, surface %p", aSurface);
++}
++
++NS_IMETHODIMP
++SailfishCover::SetFullscreenContent(bool aFullscreen) {
++  if (mFullscreenContent == aFullscreen) {
++    return NS_OK;
++  }
++  mFullscreenContent = aFullscreen;
++  if (mMainSurface) {
++    SetBoolProperty(mMainSurface, "FULLSCREEN_CONTENT", aFullscreen);
++    wl_display_flush(gdk_wayland_display_get_wl_display(
++        gtk_widget_get_display(mMainShell)));
++  }
++  return NS_OK;
 +}
 +
 +void SailfishCover::EnsureMainTags() {
@@ -967,10 +1003,10 @@ index 0000000000000000000000000000000000000000..044338b732891fd364df0aaa8d74396d
 +}
 diff --git a/widget/gtk/SailfishCover.h b/widget/gtk/SailfishCover.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..051cb04edec57ce9349fdea03959eb54a2e5bd32
+index 0000000000000000000000000000000000000000..1540075982641cc106c783e52b310cdfbe841ad2
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,100 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -1049,6 +1085,7 @@ index 0000000000000000000000000000000000000000..051cb04edec57ce9349fdea03959eb54
 +  uint32_t mMainWinId = 0;
 +  uint32_t mCoverWinId = 0;
 +  bool mWithAction = false;
++  bool mFullscreenContent = false;
 +  bool mPinned = false;
 +  bool mDestroying = false;
 +  qt_surface_extension* mExtension = nullptr;
@@ -1456,10 +1493,10 @@ index 793766ff748a4ec67560059fe9211254230d9090..d4733cf2d9359f2093dde213e8d829ec
  elif toolkit == "windows":
 diff --git a/widget/nsISailfishCover.idl b/widget/nsISailfishCover.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6793eb4ef1ac550454a9924890f9164114a12ff
+index 0000000000000000000000000000000000000000..f33cc94c71dc6ad2aa387474afc24c14652d24bf
 --- /dev/null
 +++ b/widget/nsISailfishCover.idl
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,50 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1499,6 +1536,13 @@ index 0000000000000000000000000000000000000000..b6793eb4ef1ac550454a9924890f9164
 +  [implicit_jscontext]
 +  void update(in unsigned long aWidth, in unsigned long aHeight,
 +              in jsval aPixels);
++
++  /**
++   * Tells lipstick that the window shows full-screen content, with the window
++   * property FULLSCREEN_CONTENT. Home screen patches can hide a status bar
++   * drawn over the window by it.
++   */
++  void setFullscreenContent(in boolean aFullscreen);
 +
 +  /** Destroys the cover window and the cover action. */
 +  void shutdown();
