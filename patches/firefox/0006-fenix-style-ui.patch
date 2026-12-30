@@ -1203,6 +1203,30 @@ index 9a07481b8791f5740eaa2e664af8c499482bfb1e..3151ebc6964dd51bec6609719f0d47bc
        <toolbarbutton id="allTabsMenu-searchTabs"
                       class="subviewbutton"
                       data-l10n-id="all-tabs-menu-search-all-tabs"
+diff --git a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml b/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
+index 022c1605bc85af53d3fd5bb531dd03faef4b3925..9ffa6cf4e383ffbea3b54cc7e5cd211bf010cdcc 100644
+--- a/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
++++ b/browser/components/translations/content/fullPageTranslationsPanel.inc.xhtml
+@@ -8,6 +8,7 @@
+        type="arrow"
+        role="alertdialog"
+        noautofocus="true"
++       flip="slide"
+        orient="vertical">
+   <panelmultiview id="full-page-translations-panel-multiview"
+                   mainViewId="full-page-translations-panel-view-default">
+diff --git a/browser/components/translations/content/selectTranslationsPanel.inc.xhtml b/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
+index 2b32c73cab3c18855216c9c44bde0ac8381e4766..476de1867ca23cc437762680aed148a781801bfb 100644
+--- a/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
++++ b/browser/components/translations/content/selectTranslationsPanel.inc.xhtml
+@@ -10,6 +10,7 @@
+          noautofocus="true"
+          tabspecific="true"
+          locationspecific="true"
++         flip="slide"
+          orient="vertical">
+     <html:div role="document"
+               aria-labelledby="select-translations-panel-header"
 diff --git a/browser/extensions/newtab/content-src/components/Base/_Grid.scss b/browser/extensions/newtab/content-src/components/Base/_Grid.scss
 index 4b86e702d2e97e59055fb2dc92a5e8f42ad59538..72c8af18ebdd1866ab291dfe429735e9441c4104 100644
 --- a/browser/extensions/newtab/content-src/components/Base/_Grid.scss
@@ -1318,10 +1342,10 @@ index f20540f39689aa7ab926805d609ea532d1863ce4..7d3567b787dfe319d6c04e9a72d67828
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d5b2eb8a7b0ae2fb7a798c7c067a632a89dbf2c
+index 0000000000000000000000000000000000000000..adbdac35d5477ee47223e9dc232ca0cf6002bc8f
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,375 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1521,10 +1545,11 @@ index 0000000000000000000000000000000000000000..4d5b2eb8a7b0ae2fb7a798c7c067a632
 +  #select-translations-panel-lang-selection {
 +    display: flex;
 +    flex-wrap: wrap;
++    row-gap: var(--space-small);
 +
++    /* The flex attribute's basis of 0 can't be overridden from here. */
 +    > vbox {
-+      flex: 1 1 100%;
-+      min-width: 0;
++      min-width: 100%;
 +    }
 +  }
 +
