@@ -1559,10 +1559,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..86101849352ecae92cea1990c544a8482838f0e2
+index 0000000000000000000000000000000000000000..fdf07750a2fd52deb58b61e52251230cdb0e94f5
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,471 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -2017,6 +2017,21 @@ index 0000000000000000000000000000000000000000..86101849352ecae92cea1990c544a848
 +      opacity: 1;
 +      fill: var(--color-accent-primary, currentColor);
 +    }
++  }
++}
++
++/* The extensions button shows itself while a panel hangs off it, and stays for
++ * a while. Keep it as an anchor without taking room in the one-row toolbar. */
++@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++  #nav-bar #unified-extensions-button {
++    flex: 0 0 0;
++    width: 0;
++    min-width: 0;
++    margin: 0;
++    padding: 0;
++    overflow: hidden;
++    opacity: 0;
++    pointer-events: none;
 +  }
 +}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
