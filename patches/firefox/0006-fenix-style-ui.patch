@@ -220,10 +220,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3a55af50f
+index 0000000000000000000000000000000000000000..bbcd24a816b5a286a43665fba60e836a7568634e
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,260 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -238,18 +238,25 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +// time after which a resting finger is a long press.
 +const PULL_SLOP = 10;
 +const PULL_MAX_WAIT_MS = 450;
++// Back and forward: a release this fast (CSS px per ms) after this distance.
++const FLICK_SPEED = 0.4;
++const FLICK_MIN = 50;
++// Many pages are a few pixels too wide by accident.
++const EDGE_TOLERANCE = 16;
 +
 +/**
 + * Reports the direction of the scrolling of the top-level document of a tab
 + * to the parent, for the phone layout's toolbox auto-hide, and how far the page
-+ * is pulled down at its top, for pull to refresh.
++ * is pulled down at its top, for pull to refresh, or swiped sideways, for going
++ * back and forward.
 + */
 +export class PhoneScrollChild extends JSWindowActorChild {
 +  _last = "top";
 +  _ref = 0;
 +  _settledAt = 0;
 +
-+  // The touch that may become or is a pull: {x, y, time, active}.
++  // The touch that may become or is a pull or a sideways swipe:
++  // {x, y, time, canPull, canSwipe, active: null|"pull"|"swipe", dx}.
 +  _pull = null;
 +
 +  handleEvent(event) {
@@ -289,10 +296,16 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +        if (
 +          event.touches.length == 1 &&
 +          !event.defaultPrevented &&
-+          this._canPull(event, win)
++          win.visualViewport.scale <= 1.01 &&
++          !this.document.fullscreenElement
 +        ) {
 +          let { screenX: x, screenY: y } = event.touches[0];
-+          this._pull = { x, y, time: Date.now(), active: false };
++          let canPull = this._canPull(event, win);
++          let canSwipe = this._canSwipe(event, win);
++          if (canPull || canSwipe) {
++            let time = Date.now();
++            this._pull = { x, y, time, canPull, canSwipe, active: null, dx: 0 };
++          }
 +        }
 +        break;
 +      case "touchmove": {
@@ -303,7 +316,7 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +        if (
 +          event.touches.length != 1 ||
 +          event.defaultPrevented ||
-+          win.visualViewport.pageTop > 0
++          (pull.active == "pull" && win.visualViewport.pageTop > 0)
 +        ) {
 +          this._cancelPull();
 +          break;
@@ -314,19 +327,49 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +          if (Math.max(Math.abs(dx), Math.abs(dy)) < PULL_SLOP) {
 +            break;
 +          }
-+          if (dy <= Math.abs(dx) || Date.now() - pull.time > PULL_MAX_WAIT_MS) {
++          if (Date.now() - pull.time > PULL_MAX_WAIT_MS) {
 +            this._pull = null;
 +            break;
 +          }
-+          pull.active = true;
++          if (
++            pull.canPull &&
++            dy > Math.abs(dx) &&
++            win.visualViewport.pageTop <= 0
++          ) {
++            pull.active = "pull";
++          } else if (
++            pull.canSwipe &&
++            Math.abs(dx) > 1.5 * Math.abs(dy) &&
++            this._atEdge(win, dx)
++          ) {
++            pull.active = "swipe";
++          } else {
++            this._pull = null;
++            break;
++          }
 +        }
-+        this._sendPull("move", dy);
++        if (pull.active == "swipe") {
++          pull.dx = dx;
++          this._sendSwipe("move", dx);
++        } else {
++          this._sendPull("move", dy);
++        }
 +        break;
 +      }
 +      case "touchend":
 +        if (this._pull?.active && !event.defaultPrevented) {
++          let { active, dx, time } = this._pull;
 +          this._pull = null;
-+          this._sendPull("end");
++          if (active == "swipe") {
++            let speed = Math.abs(dx) / Math.max(Date.now() - time, 1);
++            this._sendSwipe(
++              "end",
++              dx,
++              speed > FLICK_SPEED && Math.abs(dx) > FLICK_MIN
++            );
++          } else {
++            this._sendPull("end");
++          }
 +        } else {
 +          this._cancelPull();
 +        }
@@ -373,8 +416,52 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +    return true;
 +  }
 +
++  // Whether nothing in the page would use a sideways swipe itself. The page as a
++  // whole may be wider than the window: see _atEdge.
++  _canSwipe(event, win) {
++    let doc = this.document;
++    for (
++      let node = event.composedTarget;
++      node;
++      node = node.flattenedTreeParentNode
++    ) {
++      if (!win.Element.isInstance(node)) {
++        continue;
++      }
++      let style = win.getComputedStyle(node);
++      if (!style) {
++        continue;
++      }
++      let isRoot = node == doc.documentElement || node == doc.body;
++      let scrolls =
++        !isRoot &&
++        node.scrollWidth > node.clientWidth &&
++        /auto|scroll/.test(style.overflowX);
++      if (
++        scrolls ||
++        !/auto|manipulation|pan-x/.test(style.touchAction) ||
++        (isRoot && style.overscrollBehaviorX != "auto") ||
++        node.matches(
++          "input[type=range], audio, video, [role=slider], [draggable=true]"
++        )
++      ) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  // Whether the page cannot scroll further in the direction of a swipe.
++  _atEdge(win, dx) {
++    return dx > 0
++      ? win.scrollX - win.scrollMinX < 1
++      : win.scrollMaxX - win.scrollX < EDGE_TOLERANCE;
++  }
++
 +  _cancelPull() {
-+    if (this._pull?.active) {
++    if (this._pull?.active == "swipe") {
++      this._sendSwipe("cancel", 0);
++    } else if (this._pull?.active) {
 +      this._sendPull("cancel");
 +    }
 +    this._pull = null;
@@ -382,6 +469,10 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +
 +  _sendPull(state, distance = 0) {
 +    this.sendAsyncMessage("PhoneScroll:Pull", { state, distance });
++  }
++
++  _sendSwipe(state, distance, flick = false) {
++    this.sendAsyncMessage("PhoneScroll:Swipe", { state, distance, flick });
 +  }
 +
 +  _emit(direction) {
@@ -395,10 +486,10 @@ index 0000000000000000000000000000000000000000..44502789b7815e55f81bc15a5e26aaa3
 +}
 diff --git a/browser/actors/PhoneScrollParent.sys.mjs b/browser/actors/PhoneScrollParent.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ad0d426a1981ea715c7b82fb77c8f614b313e79
+index 0000000000000000000000000000000000000000..05a6677142bb42b8257a68feeb77a308cfca138c
 --- /dev/null
 +++ b/browser/actors/PhoneScrollParent.sys.mjs
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,53 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -410,6 +501,8 @@ index 0000000000000000000000000000000000000000..7ad0d426a1981ea715c7b82fb77c8f61
 +    "moz-src:///browser/components/customizableui/PhoneAutohide.sys.mjs",
 +  PhonePullToRefresh:
 +    "moz-src:///browser/components/customizableui/PhonePullToRefresh.sys.mjs",
++  PhoneSwipeHistory:
++    "moz-src:///browser/components/customizableui/PhoneSwipeHistory.sys.mjs",
 +});
 +
 +export class PhoneScrollParent extends JSWindowActorParent {
@@ -420,6 +513,21 @@ index 0000000000000000000000000000000000000000..7ad0d426a1981ea715c7b82fb77c8f61
 +      if (win?.gBrowser) {
 +        let { state, distance } = message.data;
 +        lazy.PhonePullToRefresh.onPull(win, browser, state, Number(distance));
++      }
++      return;
++    }
++    if (message.name == "PhoneScroll:Swipe") {
++      let browser = this.manager.rootFrameLoader?.ownerElement;
++      let win = browser?.documentGlobal;
++      if (win?.gBrowser) {
++        let { state, distance, flick } = message.data;
++        lazy.PhoneSwipeHistory.onSwipe(
++          win,
++          browser,
++          state,
++          Number(distance),
++          !!flick
++        );
 +      }
 +      return;
 +    }
@@ -573,10 +681,10 @@ index 66ccc4330756aca8f7ce2066f6547d9947a70bc2..0f11075ee8467c847b7dbcb77dd3cfe7
              return;
            }
 diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
-index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..cd424d1bd1ce5d649bff1935e8c1ef90a68ff4db 100644
+index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..0edac9a83791661ebdf532e2190f4afd9c46d5e6 100644
 --- a/browser/base/content/browser-init.js
 +++ b/browser/base/content/browser-init.js
-@@ -778,6 +778,18 @@ var gBrowserInit = {
+@@ -778,6 +778,23 @@ var gBrowserInit = {
  
      Referrals.maybeLockPref();
  
@@ -592,10 +700,15 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..cd424d1bd1ce5d649bff1935e8c1ef90
 +    ChromeUtils.importESModule(
 +      "moz-src:///browser/components/customizableui/PhoneTabs.sys.mjs"
 +    ).PhoneTabs.init(window);
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneFilePicker.sys.mjs"
++      ).PhoneFilePicker.register();
++    }
      this.delayedStartupFinished = true;
      _resolveDelayedStartup();
      Services.obs.notifyObservers(window, "browser-delayed-startup-finished");
-@@ -1092,6 +1104,16 @@ var gBrowserInit = {
+@@ -1092,6 +1109,16 @@ var gBrowserInit = {
    },
  
    onUnload() {
@@ -16502,10 +16615,10 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +};
 diff --git a/browser/components/customizableui/PhoneBookmark.sys.mjs b/browser/components/customizableui/PhoneBookmark.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..818c04f08b70266ae47abe812eeea1fb7215286d
+index 0000000000000000000000000000000000000000..d27282b7be6a1f029176b79e5cf1752bb457fbe8
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneBookmark.sys.mjs
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,279 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -16516,6 +16629,7 @@ index 0000000000000000000000000000000000000000..818c04f08b70266ae47abe812eeea1fb
 + */
 +
 +import {
++  addSwipeBack,
 +  createElement,
 +  createIcon,
 +  showToast,
@@ -16619,6 +16733,7 @@ index 0000000000000000000000000000000000000000..818c04f08b70266ae47abe812eeea1fb
 +        this.save();
 +      }
 +    });
++    addSwipeBack(this.root, () => this.save());
 +    doc.getElementById(EDITOR_ID)?.remove();
 +    doc.body.append(this.root);
 +    this.root.focus();
@@ -16783,12 +16898,745 @@ index 0000000000000000000000000000000000000000..818c04f08b70266ae47abe812eeea1fb
 +    }
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneFilePicker.sys.mjs b/browser/components/customizableui/PhoneFilePicker.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..df0ae5142e5a017ad010e0fa3a98850416dfbd12
+--- /dev/null
++++ b/browser/components/customizableui/PhoneFilePicker.sys.mjs
+@@ -0,0 +1,727 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * The file picker of the phone layout. It replaces the GTK dialog, which does
++ * not fit a phone and needs GSettings schemas that Sailfish OS does not have.
++ *
++ * Saving does not ask for a place: like in Firefox for Android the file goes to
++ * the downloads folder. Choosing files opens a screen in the browser window.
++ */
++
++import {
++  addSwipeBack,
++  createElement,
++  createIcon,
++  showToast,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
++  Downloads: "resource://gre/modules/Downloads.sys.mjs",
++  FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
++});
++
++const CONTRACT_ID = "@mozilla.org/filepicker;1";
++const PICKER_ID = "phone-files";
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const CLOSE_MS = 150;
++const THUMBNAIL_SIZE = 256;
++const MAX_THUMBNAIL_BYTES = 40 * 1024 * 1024;
++const MAX_DECODERS = 2;
++const MAX_RECENT = 30;
++// Bounds of the search for recent pictures and videos.
++const MAX_SCAN_DEPTH = 4;
++const MAX_SCAN_FILES = 4000;
++
++const IMAGES =
++  "jpe jpg jpeg gif png bmp ico svg svgz tif tiff webp heic avif jxl".split(" ");
++const VIDEOS =
++  "avi divx flv m4v mkv mov mp4 mpeg mpg ogm ogv ogx webm wmv 3gp".split(" ");
++const AUDIO =
++  "aac aif flac iff m4a m4b mid midi mp3 mpa mpc oga ogg opus wav wma".split(" ");
++const DECODABLE = new Set(
++  "jpe jpg jpeg gif png bmp ico webp avif".split(" ")
++);
++
++const picker = Ci.nsIFilePicker;
++const FILTERS = [
++  [picker.filterHTML, ["html", "htm"]],
++  [picker.filterText, ["txt", "text"]],
++  [picker.filterImages, IMAGES],
++  [picker.filterXML, ["xml"]],
++  [picker.filterAudio, AUDIO],
++  [picker.filterVideo, VIDEOS],
++  [picker.filterPDF, ["pdf"]],
++];
++
++function extensionOf(name) {
++  let dot = name.lastIndexOf(".");
++  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
++}
++
++function isMedia(name) {
++  let extension = extensionOf(name);
++  return IMAGES.includes(extension) || VIDEOS.includes(extension);
++}
++
++/**
++ * @param {string} filter Patterns such as "*.jpg; *.png".
++ * @returns {?Set<string>} The extensions, or null if any file matches.
++ */
++function parseFilter(filter) {
++  let extensions = new Set();
++  for (let pattern of filter.split(";")) {
++    let match = /^\*?\.([^*?]+)$/.exec(pattern.trim());
++    if (match) {
++      extensions.add(extensionOf("x." + match[1]));
++    } else if (pattern.trim()) {
++      return null;
++    }
++  }
++  return extensions.size ? extensions : null;
++}
++
++/**
++ * @param {string} path
++ * @returns {Promise<object[]>} The visible files and folders in a folder,
++ *   newest first.
++ */
++async function listFolder(path) {
++  let paths = await IOUtils.getChildren(path, { ignoreAbsent: true });
++  let entries = await Promise.all(
++    paths
++      .filter(child => !PathUtils.filename(child).startsWith("."))
++      .map(async child => {
++        try {
++          let info = await IOUtils.stat(child);
++          return {
++            path: child,
++            name: PathUtils.filename(child),
++            isFolder: info.type == "directory",
++            isFile: info.type == "regular",
++            size: info.size,
++            modified: info.lastModified,
++          };
++        } catch {
++          return null;
++        }
++      })
++  );
++  return entries
++    .filter(entry => entry && (entry.isFolder || entry.isFile))
++    .sort((a, b) => b.modified - a.modified);
++}
++
++class Screen {
++  /**
++   * @param {Window} win
++   * @param {FilePicker} request
++   * @param {Function} done Called once, with the chosen paths or null.
++   */
++  constructor(win, request, done) {
++    this.win = win;
++    this.doc = win.document;
++    this.request = request;
++    this.done = done;
++    this.multiple = request.mode == picker.modeOpenMultiple;
++    this.folderMode = request.mode == picker.modeGetFolder;
++    this.accepted = request.acceptedExtensions();
++    this.selected = new Set();
++    // The folders above the one that is shown; empty on the first page.
++    this.trail = [];
++    this.generation = 0;
++    this.queue = [];
++    this.decoding = 0;
++    let { doc } = this;
++
++    this.title = createElement(doc, "span", "phone-screen-title phone-row-label");
++    this.confirm = createElement(doc, "button", "phone-files-confirm");
++    this.confirm.id = "phone-files-confirm";
++    this.confirm.addEventListener("click", () =>
++      this.finish(
++        this.folderMode ? [this.trail.at(-1).path] : [...this.selected]
++      )
++    );
++    let back = createElement(
++      doc,
++      "button",
++      "",
++      createIcon(doc, BROWSER_ICONS + "back.svg")
++    );
++    back.id = "phone-files-back";
++    back.setAttribute("aria-label", "Back");
++    back.addEventListener("click", () => this.back());
++    this.body = createElement(doc, "div", "phone-screen-body");
++
++    this.root = createElement(
++      doc,
++      "div",
++      "phone-overlay phone-screen",
++      createElement(
++        doc,
++        "div",
++        "phone-screen-header",
++        back,
++        this.title,
++        this.confirm
++      ),
++      this.body
++    );
++    this.root.id = PICKER_ID;
++    this.root.setAttribute("role", "dialog");
++    this.root.setAttribute("aria-label", "Choose a file");
++    this.root.tabIndex = -1;
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        this.back();
++      }
++    });
++    addSwipeBack(this.root, () => this.back());
++    this.observer = new win.IntersectionObserver(
++      changes => {
++        for (let change of changes) {
++          if (change.isIntersecting) {
++            this.observer.unobserve(change.target);
++            this.queue.push(change.target);
++          }
++        }
++        this.decodeNext();
++      },
++      { root: this.body, rootMargin: "200px" }
++    );
++    win.addEventListener("unload", this);
++    // The page that asked is no longer shown.
++    win.gBrowser?.tabContainer.addEventListener("TabSelect", this);
++    Services.obs.addObserver(this, "browsing-context-discarded");
++
++    doc.body.append(this.root);
++    this.root.focus();
++    this.root.toggleAttribute("open", true);
++    this.show().catch(console.error);
++  }
++
++  handleEvent() {
++    this.finish(null);
++  }
++
++  observe(subject) {
++    if (subject == this.request.browsingContext) {
++      this.finish(null);
++    }
++  }
++
++  back() {
++    if (this.trail.length) {
++      this.trail.pop();
++      this.show().catch(console.error);
++    } else {
++      this.finish(null);
++    }
++  }
++
++  accepts(entry) {
++    return !this.accepted || this.accepted.has(extensionOf(entry.name));
++  }
++
++  updateHeader() {
++    let folder = this.trail.at(-1);
++    let title = this.multiple ? "Choose files" : "Choose a file";
++    if (this.folderMode) {
++      title = "Choose a folder";
++    }
++    this.title.textContent = folder?.name ?? title;
++    if (this.folderMode) {
++      this.confirm.hidden = !folder;
++      this.confirm.textContent = "Use this folder";
++    } else {
++      this.confirm.hidden = !this.selected.size;
++      this.confirm.textContent = `Add (${this.selected.size})`;
++    }
++  }
++
++  async show() {
++    let generation = ++this.generation;
++    this.queue = [];
++    this.observer.disconnect();
++    this.updateHeader();
++    this.body.scrollTop = 0;
++    this.body.replaceChildren();
++    let folder = this.trail.at(-1);
++    if (!folder) {
++      let places = await this.places();
++      if (generation != this.generation) {
++        return;
++      }
++      this.body.append(
++        ...places.map(place => this.folderRow(place)),
++        ...this.filterButton()
++      );
++      if (this.folderMode) {
++        return;
++      }
++      let recent = await this.recentMedia(places);
++      if (generation != this.generation || !recent.length) {
++        return;
++      }
++      this.body.prepend(
++        this.label("Recent"),
++        this.grid(recent),
++        this.label("Folders")
++      );
++      return;
++    }
++
++    let entries;
++    try {
++      entries = await listFolder(folder.path);
++    } catch (ex) {
++      console.error(ex);
++      entries = [];
++    }
++    if (generation != this.generation) {
++      return;
++    }
++    let folders = entries
++      .filter(entry => entry.isFolder)
++      .sort((a, b) => a.name.localeCompare(b.name));
++    let files = this.folderMode
++      ? []
++      : entries.filter(entry => entry.isFile && this.accepts(entry));
++    let media = files.filter(entry => isMedia(entry.name));
++    let others = files.filter(entry => !isMedia(entry.name));
++    this.body.append(...folders.map(entry => this.folderRow(entry)));
++    if (media.length) {
++      this.body.append(this.grid(media));
++    }
++    this.body.append(...others.map(entry => this.fileRow(entry)));
++    if (!folders.length && !files.length) {
++      this.body.append(
++        this.label(
++          this.accepted && !this.folderMode
++            ? "Nothing here that this page accepts"
++            : "This folder is empty"
++        )
++      );
++    }
++    this.body.append(...this.filterButton());
++  }
++
++  async places() {
++    let home = Services.dirsvc.get("Home", Ci.nsIFile).path;
++    let places = [];
++    let add = async (path, name) => {
++      if (
++        path &&
++        path != home &&
++        !places.some(place => place.path == path) &&
++        (await IOUtils.exists(path))
++      ) {
++        places.push({ path, name });
++      }
++    };
++    for (let [key, name] of [
++      ["Pict", "Pictures"],
++      ["Vids", "Videos"],
++      ["XDGDocs", "Documents"],
++      ["Music", "Music"],
++    ]) {
++      let path = PathUtils.join(home, name);
++      try {
++        path = Services.dirsvc.get(key, Ci.nsIFile).path;
++      } catch {
++        // Not known on this platform: use the usual name.
++      }
++      await add(path, name);
++    }
++    await add(
++      await lazy.Downloads.getPreferredDownloadsDirectory().catch(() => null),
++      "Downloads"
++    );
++    await add(PathUtils.join(home, "Downloads"), "Downloads");
++    // Memory cards.
++    let media = "/run/media/" + PathUtils.filename(home);
++    for (let card of await listFolder(media).catch(() => [])) {
++      if (card.isFolder) {
++        await add(card.path, card.name);
++      }
++    }
++    return places;
++  }
++
++  async recentMedia(places) {
++    let wanted = [...IMAGES, ...VIDEOS].some(
++      extension => !this.accepted || this.accepted.has(extension)
++    );
++    if (!wanted) {
++      return [];
++    }
++    let generation = this.generation;
++    let found = [];
++    let scanned = 0;
++    let pending = places
++      .filter(place => ["Pictures", "Videos", "Downloads"].includes(place.name))
++      .map(place => ({ path: place.path, depth: 0 }));
++    while (
++      pending.length &&
++      scanned < MAX_SCAN_FILES &&
++      generation == this.generation
++    ) {
++      let { path, depth } = pending.shift();
++      for (let entry of await listFolder(path).catch(() => [])) {
++        scanned++;
++        if (entry.isFolder) {
++          if (depth < MAX_SCAN_DEPTH) {
++            pending.push({ path: entry.path, depth: depth + 1 });
++          }
++        } else if (isMedia(entry.name) && this.accepts(entry)) {
++          found.push(entry);
++        }
++      }
++    }
++    return found
++      .sort((a, b) => b.modified - a.modified)
++      .slice(0, MAX_RECENT);
++  }
++
++  label(text) {
++    return createElement(this.doc, "div", "phone-screen-label", text);
++  }
++
++  filterButton() {
++    if (!this.accepted || this.folderMode || !this.request.allowsAnyFile()) {
++      return [];
++    }
++    let button = createElement(
++      this.doc,
++      "button",
++      "phone-files-all",
++      "Show all files"
++    );
++    button.id = "phone-files-all";
++    button.addEventListener("click", () => {
++      this.accepted = null;
++      this.show().catch(console.error);
++    });
++    return [button];
++  }
++
++  folderRow(entry) {
++    let row = createElement(
++      this.doc,
++      "button",
++      "phone-screen-folder",
++      createIcon(this.doc, GLOBAL_ICONS + "folder.svg"),
++      createElement(this.doc, "span", "phone-row-label", entry.name)
++    );
++    row.addEventListener("click", () => {
++      this.trail.push(entry);
++      this.show().catch(console.error);
++    });
++    return row;
++  }
++
++  fileRow(entry) {
++    let size = new Intl.NumberFormat(undefined, {
++      style: "unit",
++      unit: entry.size < 1e6 ? "kilobyte" : "megabyte",
++      maximumFractionDigits: entry.size < 1e6 ? 0 : 1,
++    }).format(entry.size / (entry.size < 1e6 ? 1e3 : 1e6));
++    let row = createElement(
++      this.doc,
++      "button",
++      "phone-screen-folder phone-files-file",
++      createIcon(this.doc, GLOBAL_ICONS + "page-portrait.svg"),
++      createElement(this.doc, "span", "phone-row-label", entry.name),
++      createElement(this.doc, "span", "phone-files-size", size)
++    );
++    this.makeChoice(row, entry);
++    return row;
++  }
++
++  grid(entries) {
++    let grid = createElement(this.doc, "div", "phone-files-grid");
++    for (let entry of entries) {
++      let tile = createElement(this.doc, "button", "phone-files-tile");
++      tile.setAttribute("aria-label", entry.name);
++      if (
++        DECODABLE.has(extensionOf(entry.name)) &&
++        entry.size <= MAX_THUMBNAIL_BYTES
++      ) {
++        tile.entry = entry;
++        this.observer.observe(tile);
++      } else {
++        tile.append(createElement(this.doc, "span", "", entry.name));
++      }
++      this.makeChoice(tile, entry);
++      grid.append(tile);
++    }
++    return grid;
++  }
++
++  makeChoice(el, entry) {
++    el.toggleAttribute("selected", this.selected.has(entry.path));
++    el.addEventListener("click", () => {
++      if (!this.multiple) {
++        this.finish([entry.path]);
++        return;
++      }
++      if (!this.selected.delete(entry.path)) {
++        this.selected.add(entry.path);
++      }
++      el.toggleAttribute("selected", this.selected.has(entry.path));
++      this.updateHeader();
++    });
++  }
++
++  decodeNext() {
++    while (this.decoding < MAX_DECODERS && this.queue.length) {
++      let tile = this.queue.shift();
++      this.decoding++;
++      this.drawThumbnail(tile)
++        .catch(() =>
++          tile.append(createElement(this.doc, "span", "", tile.entry.name))
++        )
++        .finally(() => {
++          this.decoding--;
++          this.decodeNext();
++        });
++    }
++  }
++
++  async drawThumbnail(tile) {
++    let file = await this.win.File.createFromFileName(tile.entry.path);
++    let image = await this.win.createImageBitmap(file, {
++      imageOrientation: "from-image",
++    });
++    let canvas = createElement(this.doc, "canvas", "");
++    let side = Math.min(image.width, image.height);
++    canvas.width = canvas.height = Math.min(side, THUMBNAIL_SIZE);
++    canvas
++      .getContext("2d")
++      .drawImage(
++        image,
++        (image.width - side) / 2,
++        (image.height - side) / 2,
++        side,
++        side,
++        0,
++        0,
++        canvas.width,
++        canvas.height
++      );
++    image.close();
++    tile.prepend(canvas);
++  }
++
++  finish(paths) {
++    if (!this.done) {
++      return;
++    }
++    let { done, win } = this;
++    this.done = null;
++    this.generation++;
++    this.queue = [];
++    this.observer.disconnect();
++    win.removeEventListener("unload", this);
++    win.gBrowser?.tabContainer.removeEventListener("TabSelect", this);
++    Services.obs.removeObserver(this, "browsing-context-discarded");
++    if (this.root.contains(this.doc.activeElement)) {
++      win.gBrowser?.selectedBrowser.focus();
++    }
++    this.root.id = "";
++    this.root.removeAttribute("open");
++    win.setTimeout(() => this.root.remove(), CLOSE_MS);
++    done(paths);
++  }
++}
++
++/**
++ * @param {string} name The suggested file name.
++ * @param {string} extension Used when the name has none.
++ * @returns {Promise<nsIFile>} A file that does not exist yet.
++ */
++async function freeDownloadPath(name, extension) {
++  let folder = await lazy.Downloads.getPreferredDownloadsDirectory();
++  await IOUtils.makeDirectory(folder, { ignoreExisting: true });
++  // eslint-disable-next-line no-control-regex
++  name = name.replace(/[\/\x00-\x1f]/g, "_").replace(/^\.+/, "") || "download";
++  if (!extensionOf(name) && extension) {
++    name += "." + extension;
++  }
++  let suffix = extensionOf(name) ? name.slice(name.lastIndexOf(".")) : "";
++  let base = suffix ? name.slice(0, -suffix.length) : name;
++  let path = PathUtils.join(folder, name);
++  for (let count = 1; await IOUtils.exists(path); count++) {
++    path = PathUtils.join(folder, `${base}(${count})${suffix}`);
++  }
++  return new lazy.FileUtils.File(path);
++}
++
++class FilePicker {
++  QueryInterface = ChromeUtils.generateQI(["nsIFilePicker"]);
++
++  defaultString = "";
++  defaultExtension = "";
++  filterIndex = 0;
++  displayDirectory = null;
++  displaySpecialDirectory = "";
++  addToRecentDocs = false;
++  okButtonLabel = "";
++  capture = picker.captureNone;
++  mode = picker.modeOpen;
++  browsingContext = null;
++
++  #filters = [];
++  #files = [];
++  #domFiles = [];
++  #global = null;
++
++  init(browsingContext, title, mode, global) {
++    this.browsingContext = browsingContext;
++    this.mode = mode;
++    this.#global = global;
++  }
++
++  async isModeSupported() {
++    return true;
++  }
++
++  appendFilters(mask) {
++    for (let [flag, extensions] of FILTERS) {
++      if (mask & flag) {
++        this.#filters.push(new Set(extensions));
++      }
++    }
++    if (mask & picker.filterAll) {
++      this.#filters.push(null);
++    }
++  }
++
++  appendFilter(title, filter) {
++    this.#filters.push(parseFilter(filter));
++  }
++
++  // MIME types, only used on Android. The page's list comes as filters too.
++  appendRawFilter() {}
++
++  acceptedExtensions() {
++    return this.#filters[this.filterIndex] ?? null;
++  }
++
++  allowsAnyFile() {
++    return this.#filters.includes(null);
++  }
++
++  get file() {
++    return this.#files[0] ?? null;
++  }
++
++  get fileURL() {
++    return this.file && Services.io.newFileURI(this.file);
++  }
++
++  get files() {
++    return this.#files.values();
++  }
++
++  get domFileOrDirectory() {
++    return this.#domFiles[0] ?? null;
++  }
++
++  get domFileOrDirectoryEnumerator() {
++    return this.#domFiles.values();
++  }
++
++  get domFilesInWebKitDirectory() {
++    throw Components.Exception("", Cr.NS_ERROR_NOT_IMPLEMENTED);
++  }
++
++  open(callback) {
++    this.#open()
++      .catch(ex => {
++        console.error(ex);
++        return picker.returnCancel;
++      })
++      .then(result => callback?.done(result));
++  }
++
++  async #open() {
++    let context = this.browsingContext;
++    // The same checks as nsBaseFilePicker::MaybeBlockFilePicker.
++    if (
++      Services.prefs.getBoolPref("widget.disable_file_pickers", false) ||
++      (context && !context.canOpenModalPicker)
++    ) {
++      return picker.returnCancel;
++    }
++    let win = context?.topChromeWindow;
++    if (!win?.gBrowser) {
++      win = lazy.BrowserWindowTracker.getTopWindow();
++    }
++    if (!win) {
++      return picker.returnCancel;
++    }
++
++    if (this.mode == picker.modeSave) {
++      let file = await freeDownloadPath(
++        this.defaultString,
++        this.defaultExtension
++      );
++      this.#files = [file];
++      showToast(win, `Saving “${file.leafName}”`, {
++        label: "Downloads",
++        action: () => win.DownloadsPanel.showDownloadsHistory(),
++      });
++      return picker.returnOK;
++    }
++
++    let paths = await new Promise(resolve => {
++      new Screen(win, this, resolve);
++    });
++    if (!paths?.length) {
++      return picker.returnCancel;
++    }
++    this.#files = paths.map(path => new lazy.FileUtils.File(path));
++    let global = this.#global ?? context?.window;
++    if (global) {
++      this.#domFiles =
++        this.mode == picker.modeGetFolder
++          ? [new global.Directory(paths[0])]
++          : await Promise.all(
++              this.#files.map(file => global.File.createFromNsIFile(file))
++            );
++    }
++    return picker.returnOK;
++  }
++}
++
++export const PhoneFilePicker = {
++  _registered: false,
++
++  /** Makes this the file picker of the whole browser. */
++  register() {
++    if (this._registered) {
++      return;
++    }
++    this._registered = true;
++    Components.manager
++      .QueryInterface(Ci.nsIComponentRegistrar)
++      .registerFactory(
++        Services.uuid.generateUUID(),
++        "Phone file picker",
++        CONTRACT_ID,
++        {
++          createInstance: iid => new FilePicker().QueryInterface(iid),
++          QueryInterface: ChromeUtils.generateQI(["nsIFactory"]),
++        }
++      );
++  },
++};
 diff --git a/browser/components/customizableui/PhoneMenu.sys.mjs b/browser/components/customizableui/PhoneMenu.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..687683b4c415524b167ca2b4b0b0a4af4f06ed0e
+index 0000000000000000000000000000000000000000..2588f2dbc1619751fc5bd536d7b85fac05dd53c0
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneMenu.sys.mjs
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,718 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -16820,6 +17668,8 @@ index 0000000000000000000000000000000000000000..687683b4c415524b167ca2b4b0b0a4af
 +// Dragging the sheet down this far (CSS px) closes it.
 +const DRAG_CLOSE = 90;
 +const DRAG_SLOP = 8;
++// A swipe to the right this long (CSS px) goes back in full-window screens.
++const SWIPE_BACK = 80;
 +
 +/**
 + * Creates an HTML element in a browser window.
@@ -16881,6 +17731,36 @@ index 0000000000000000000000000000000000000000..687683b4c415524b167ca2b4b0b0a4af
 +  }
 +  win.document.body.append(toast);
 +  win.setTimeout(() => toast.remove(), button ? TOAST_BUTTON_MS : TOAST_MS);
++}
++
++/**
++ * Makes swiping to the right over a full-window screen go back.
++ *
++ * @param {Element} root
++ * @param {Function} back
++ */
++export function addSwipeBack(root, back) {
++  let start = null;
++  root.addEventListener("touchstart", event => {
++    let [touch] = event.touches;
++    start =
++      event.touches.length == 1 ? { x: touch.clientX, y: touch.clientY } : null;
++  });
++  root.addEventListener("touchend", event => {
++    let [touch] = event.changedTouches;
++    if (
++      start &&
++      touch.clientX - start.x > SWIPE_BACK &&
++      touch.clientX - start.x > 2 * Math.abs(touch.clientY - start.y)
++    ) {
++      event.preventDefault();
++      back();
++    }
++    start = null;
++  });
++  root.addEventListener("touchcancel", () => {
++    start = null;
++  });
 +}
 +
 +class Menu {
@@ -17538,6 +18418,85 @@ index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49
 +    let top = win.gBrowser.selectedBrowser.getBoundingClientRect().top;
 +    indicator.style.top = `${top + progress * MAX_TRAVEL - SIZE}px`;
 +    indicator.style.rotate = `${Math.round(progress * 270)}deg`;
++    indicator.toggleAttribute("ready", progress == 1);
++  },
++
++  hide(win) {
++    win.document?.getElementById(INDICATOR_ID)?.remove();
++  },
++};
+diff --git a/browser/components/customizableui/PhoneSwipeHistory.sys.mjs b/browser/components/customizableui/PhoneSwipeHistory.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fa4ded9d1b2e6e2441e4f1f40644dd3660ea952
+--- /dev/null
++++ b/browser/components/customizableui/PhoneSwipeHistory.sys.mjs
+@@ -0,0 +1,73 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Swiping sideways over a page in the phone layout goes back (to the right) or
++ * forward (to the left), like pages of Sailfish OS apps. The PhoneScroll actor
++ * reports the swipes that the page does not use itself.
++ */
++
++const INDICATOR_ID = "phone-swipe-indicator";
++const SIZE = 48;
++// Finger travel (CSS px) that navigates on release.
++const TRIGGER = 100;
++
++export const PhoneSwipeHistory = {
++  /**
++   * @param {Window} win
++   * @param {Element} browser The browser whose page is swiped.
++   * @param {"move"|"end"|"cancel"} state
++   * @param {number} distance Finger travel in CSS px, positive to the right.
++   * @param {boolean} flick Whether the finger was fast when it was released.
++   */
++  onSwipe(win, browser, state, distance, flick) {
++    let back = distance > 0;
++    let { gBrowser } = win;
++    if (
++      state == "cancel" ||
++      browser != gBrowser.selectedBrowser ||
++      win.fullScreen ||
++      !(back ? gBrowser.canGoBack : gBrowser.canGoForward)
++    ) {
++      this.hide(win);
++      return;
++    }
++    if (state == "move") {
++      this.show(win, back, Math.abs(distance));
++      return;
++    }
++    this.hide(win);
++    if (flick || Math.abs(distance) >= TRIGGER) {
++      if (back) {
++        win.BrowserCommands.back();
++      } else {
++        win.BrowserCommands.forward();
++      }
++    }
++  },
++
++  show(win, back, travel) {
++    let doc = win.document;
++    let indicator = doc.getElementById(INDICATOR_ID);
++    if (!indicator) {
++      indicator = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
++      indicator.id = INDICATOR_ID;
++      indicator.setAttribute("aria-hidden", "true");
++      doc.getElementById("browser").appendChild(indicator);
++    }
++    let progress = Math.min(travel / TRIGGER, 1);
++    let rect = win.gBrowser.selectedBrowser.getBoundingClientRect();
++    let inset = progress * (SIZE + 12) - SIZE;
++    indicator.toggleAttribute("forward", !back);
++    indicator.style.top = `${rect.top + (rect.height - SIZE) / 2}px`;
++    indicator.style.left = back
++      ? `${rect.left + inset}px`
++      : `${rect.right - inset - SIZE}px`;
 +    indicator.toggleAttribute("ready", progress == 1);
 +  },
 +
@@ -18442,19 +19401,21 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
        this.hide();
      } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..0af5a96a4f936cf977f71c23b3c80b3c48231859 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..656f99edf72ea68992387d43e64033aaefdbe800 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,13 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,15 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
 +    "PhoneAutohide.sys.mjs",
 +    "PhoneBookmark.sys.mjs",
 +    "PhoneCover.sys.mjs",
++    "PhoneFilePicker.sys.mjs",
 +    "PhoneLayout.sys.mjs",
 +    "PhoneMenu.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
++    "PhoneSwipeHistory.sys.mjs",
 +    "PhoneTabs.sys.mjs",
      "SearchWidgetTracker.sys.mjs",
      "ToolbarContextMenu.sys.mjs",
@@ -19116,10 +20077,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..28127bce911d2a5e4b07617bb1bc49990ef71107
+index 0000000000000000000000000000000000000000..d0c3c3c3dd6981accc4e059cd7e956c13e7eaf3c
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1181 @@
+@@ -0,0 +1,1263 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -19554,6 +20515,31 @@ index 0000000000000000000000000000000000000000..28127bce911d2a5e4b07617bb1bc4999
 +
 +/* Pull to refresh (see PhonePullToRefresh.sys.mjs). */
 +@media -moz-pref("browser.window.phone-layout") {
++  #phone-swipe-indicator {
++    position: fixed;
++    width: 48px;
++    height: 48px;
++    box-sizing: border-box;
++    border-radius: 50%;
++    border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
++    background: var(--toolbar-bgcolor, Canvas) url("chrome://browser/skin/back.svg") center / 24px no-repeat;
++    -moz-context-properties: fill;
++    fill: currentColor;
++    color: var(--toolbar-color, CanvasText);
++    pointer-events: none;
++    opacity: 0.6;
++    z-index: calc(var(--browser-area-z-index-toolbox-while-animating) - 1);
++
++    &[forward] {
++      background-image: url("chrome://browser/skin/forward.svg");
++    }
++
++    &[ready] {
++      opacity: 1;
++      fill: var(--color-accent-primary, currentColor);
++    }
++  }
++
 +  #phone-pull-indicator {
 +    position: fixed;
 +    inset-inline-start: calc(50% - 20px);
@@ -19845,6 +20831,63 @@ index 0000000000000000000000000000000000000000..28127bce911d2a5e4b07617bb1bc4999
 +    &[selected] {
 +      color: var(--phone-accent);
 +    }
++  }
++
++  /* The file picker. */
++  .phone-overlay .phone-files-confirm {
++    width: auto;
++    padding: 0 20px;
++    color: var(--phone-accent);
++    font-weight: 600;
++    white-space: nowrap;
++  }
++
++  .phone-files-grid {
++    display: grid;
++    grid-template-columns: repeat(3, 1fr);
++    gap: 4px;
++    margin-block: 8px;
++  }
++
++  .phone-overlay .phone-files-tile {
++    position: relative;
++    aspect-ratio: 1;
++    min-width: 0;
++    padding: 0;
++    overflow: hidden;
++    border-radius: 6px;
++    background: var(--phone-row-background);
++
++    > canvas {
++      display: block;
++      width: 100%;
++      height: 100%;
++    }
++
++    > span {
++      display: block;
++      padding: 6px;
++      font-size: 12px;
++      overflow-wrap: anywhere;
++    }
++
++    &[selected] {
++      outline: 4px solid var(--phone-accent);
++      outline-offset: -4px;
++    }
++  }
++
++  .phone-files-size {
++    flex: none;
++    color: var(--phone-text-dim);
++    font-size: 13px;
++  }
++
++  .phone-overlay .phone-files-all {
++    width: 100%;
++    min-height: 50px;
++    margin-top: 16px;
++    color: var(--phone-accent);
 +  }
 +
 +  .phone-sheet-handle {
