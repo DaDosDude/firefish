@@ -16289,7 +16289,7 @@ index 346c3bdb509bf70237d4a1a4a6cd613f33fbf830..bb7e4c1c487984cd04322895f1e73024
 +brandShortName=Firefish
 +brandFullName=Firefish
 diff --git a/browser/components/BrowserContentHandler.sys.mjs b/browser/components/BrowserContentHandler.sys.mjs
-index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6ed92e754 100644
+index 3c71921c795a1787879eee2d5b54b2bb28e869dd..cbae888ce27c12cb3347924d0e4925e1f42aada0 100644
 --- a/browser/components/BrowserContentHandler.sys.mjs
 +++ b/browser/components/BrowserContentHandler.sys.mjs
 @@ -20,6 +20,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -16325,6 +16325,26 @@ index 3c71921c795a1787879eee2d5b54b2bb28e869dd..532343fafd964d31808c26b3ee4f26c6
    let args;
    if (!urlOrUrlList) {
      // Just pass in the defaultArgs directly. We'll use system principal on the other end.
+@@ -1280,6 +1299,19 @@ nsBrowserContentHandler.prototype = {
+       }
+ 
+       let openTime = win.openTime;
++      if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++        // The early window of the phone layout has a document of its own, so
++        // the browser window gets a new global: arguments set here are lost.
++        const topic = "chrome-document-global-created";
++        const { docShell } = win;
++        const setArguments = newWindow => {
++          if (newWindow.docShell == docShell) {
++            Services.obs.removeObserver(setArguments, topic);
++            newWindow.arguments = args;
++          }
++        };
++        Services.obs.addObserver(setArguments, topic);
++      }
+       win.location = AppConstants.BROWSER_CHROME_URL;
+       win.arguments = args; // <-- needs to be a plain JS array here.
+ 
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
 index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e1939590681abde80b 100644
 --- a/browser/components/BrowserGlue.sys.mjs
