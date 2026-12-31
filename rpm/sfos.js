@@ -20,14 +20,15 @@ pref("dom.meta-viewport.enabled", true);
 pref("browser.link.open_newwindow", 3);
 pref("browser.link.open_newwindow.restriction", 0);
 pref("widget.transparent-windows", false);
+// The place of the address bar (a switch in Settings, Appearance).
 pref("browser.phone-layout.bottom-toolbar", false);
 // The one-row toolbar has no room for it: the app menu gets an Extensions entry instead.
 pref("extensions.unifiedExtensions.button.always_visible", false);
 pref("extensions.unifiedExtensions.button.ignore_attention", true);
 // The card in the home screen switcher shows a tab grid and a new tab button (needs lipstick).
 pref("browser.window.phone-layout.cover", true);
-// Scrolling down hides the bottom toolbox in landscape, where it takes too much of the height.
-pref("browser.window.phone-layout.autohide", "landscape");
+// Scrolling down hides the address bar (a switch in Settings, Appearance).
+pref("browser.window.phone-layout.autohide", "always");
 pref("ui.prefersReducedMotion", 1);
 pref("toolkit.cosmeticAnimations.enabled", false);
 // lipstick ignores xdg_positioner constraint adjustment, so layout must flip popups inside the window.

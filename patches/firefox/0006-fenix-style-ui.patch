@@ -220,10 +220,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9054e905a
+index 0000000000000000000000000000000000000000..7735d0833c14a3a9b3364bf6f839281e7885093d
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,296 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -234,6 +234,8 @@ index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9
 +const MIN_SCROLLABLE = 100;
 +// Scrolling right after a resize is the page clamping to its new size.
 +const RESIZE_SETTLE_MS = 400;
++// A swipe down (CSS px) that scrolls nothing still brings the toolbox back.
++const REVEAL_SWIPE = 60;
 +// Pull to refresh: movement (CSS px) that decides what a touch is, and the
 +// time after which a resting finger is a long press.
 +const PULL_SLOP = 10;
@@ -254,6 +256,7 @@ index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9
 +  _last = "top";
 +  _ref = 0;
 +  _settledAt = 0;
++  _reveal = null;
 +
 +  // The touch that may become or is a pull or a sideways swipe:
 +  // {x, y, time, canPull, swipes, active: null|"pull"|"swipe", dx}.
@@ -281,13 +284,16 @@ index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9
 +      return;
 +    }
 +    let y = win.scrollY;
++    // Also right after a resize: the page may be too short to scroll again.
++    if (y <= 0) {
++      this._emit("top");
++      return;
++    }
 +    if (Date.now() < this._settledAt) {
 +      this._ref = y;
 +      return;
 +    }
-+    if (y <= 0) {
-+      this._emit("top");
-+    } else if (y - this._ref >= SCROLL_THRESHOLD) {
++    if (y - this._ref >= SCROLL_THRESHOLD) {
 +      if (win.scrollMaxY >= MIN_SCROLLABLE) {
 +        this._emit("down");
 +      }
@@ -297,6 +303,22 @@ index 0000000000000000000000000000000000000000..67fdf26fa16d8eddca43b4cc802d9ba9
 +  }
 +
 +  _handleTouch(event, win) {
++    if (event.type == "touchstart") {
++      let { screenY } = event.touches[0];
++      this._reveal =
++        this._last == "down" && event.touches.length == 1
++          ? { screenY, scrollY: win.scrollY }
++          : null;
++    } else if (event.type == "touchend" && this._reveal) {
++      let { screenY, scrollY } = this._reveal;
++      this._reveal = null;
++      if (
++        win.scrollY == scrollY &&
++        event.changedTouches[0].screenY - screenY > REVEAL_SWIPE
++      ) {
++        this._emit("up");
++      }
++    }
 +    switch (event.type) {
 +      case "touchstart":
 +        this._cancelPull();
@@ -16714,29 +16736,26 @@ index 0000000000000000000000000000000000000000..5be90f8566ab03b8d6b34b87dd786c4d
 +};
 diff --git a/browser/components/customizableui/PhoneAutohide.sys.mjs b/browser/components/customizableui/PhoneAutohide.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c85ce6e530
+index 0000000000000000000000000000000000000000..ccf6a2e15cf5d9c8d27ca6da14868b31b3e7107c
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneAutohide.sys.mjs
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,235 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 +
 +/**
-+ * Auto-hide of the bottom toolbox of the phone layout, controlled by
++ * Auto-hide of the toolbox of the phone layout, controlled by
 + * `browser.window.phone-layout.autohide` ("never", "landscape", "always").
 + *
-+ * The state is the `phone-autohide` attribute of the root element:
-+ * - none: the toolbox is in the layout, like without auto-hide;
-+ * - "hidden": the toolbox is out of the layout (the content area grows into
-+ *   its place) and moved out of the window; a handle at the bottom edge
-+ *   reveals it;
-+ * - "peek": the toolbox is shown over the content, which is not resized.
++ * The state is the `phone-autohide` attribute of the root element: "hidden", or
++ * none when the toolbox is in the layout. A hidden toolbox is moved out of the
++ * window and the content area grows into its place. It is never shown over the
++ * content, where it would cover the sticky headers and footers of pages.
 + *
-+ * Scrolling down hides it, scrolling up peeks it, and it is in the layout
-+ * again at the top of the page, while the urlbar is focused, when a page
-+ * starts loading and when the tab changes. A popup that opens while it is
-+ * hidden peeks it first so that it can anchor to it.
++ * Scrolling down hides it. It is shown by scrolling up, at the top of the page,
++ * while the urlbar is focused, when a page starts loading, when the tab changes
++ * and when a popup opens, which may be anchored to it.
 + */
 +
 +const PREF_MODE = "browser.window.phone-layout.autohide";
@@ -16746,7 +16765,7 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +  "browser.phone-layout.bottom-toolbar",
 +];
 +const ATTR = "phone-autohide";
-+const HANDLE_ID = "phone-autohide-handle";
++const SLIDE_MS = 150;
 +
 +const lazy = {};
 +
@@ -16789,7 +16808,6 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +    this.win.gBrowser.tabContainer.removeEventListener("TabSelect", this);
 +    this.win.gBrowser.tabContainer.removeEventListener("TabAttrModified", this);
 +    this.setState(null);
-+    this.handle?.remove();
 +  }
 +
 +  get root() {
@@ -16804,18 +16822,39 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +    if (state == this.state) {
 +      return;
 +    }
++    let slide = 0;
++    if (
++      !instant &&
++      !this.win.fullScreen &&
++      !lazy.PhoneLayout.isBottomToolbar()
++    ) {
++      let height = this.doc
++        .getElementById("navigator-toolbox")
++        .getBoundingClientRect().height;
++      slide = state ? height : -height;
++    }
 +    this.root.toggleAttribute("phone-autohide-instant", instant);
 +    if (state) {
 +      this.root.setAttribute(ATTR, state);
 +    } else {
 +      this.root.removeAttribute(ATTR);
 +    }
++    if (slide) {
++      // The top of the content area has its new place right away: let it slide
++      // there.
++      this.doc
++        .getElementById("browser")
++        .animate(
++          [{ transform: `translateY(${slide}px)` }, { transform: "none" }],
++          { duration: SLIDE_MS, easing: "ease-out" }
++        );
++    }
 +  }
 +
 +  // The mode is kept while the urlbar is focused: the keyboard resizes the
 +  // window, which could otherwise look like a rotation.
 +  isEnabled() {
-+    if (!lazy.PhoneLayout.isBottomToolbar() || this.win.fullScreen) {
++    if (!lazy.PhoneLayout.isActive() || this.win.fullScreen) {
 +      return false;
 +    }
 +    switch (Services.prefs.getStringPref(PREF_MODE, "never")) {
@@ -16832,23 +16871,9 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +
 +  update() {
 +    this.enabled = this.isEnabled();
-+    if (this.enabled) {
-+      this.ensureHandle();
-+    } else {
++    if (!this.enabled) {
 +      this.setState(null);
-+      this.handle?.remove();
-+      this.handle = null;
 +    }
-+  }
-+
-+  ensureHandle() {
-+    if (this.handle) {
-+      return;
-+    }
-+    this.handle = this.doc.createXULElement("box");
-+    this.handle.id = HANDLE_ID;
-+    this.handle.addEventListener("click", () => this.setState("peek"));
-+    this.doc.getElementById("browser").appendChild(this.handle);
 +  }
 +
 +  get blocked() {
@@ -16877,9 +16902,7 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +        }
 +        break;
 +      case "up":
-+        if (this.state == "hidden") {
-+          this.setState("peek");
-+        }
++        this.setState(null);
 +        break;
 +    }
 +  }
@@ -16906,15 +16929,13 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +          break;
 +        }
 +        this.popups.add(event.target);
-+        if (this.state == "hidden") {
-+          this.setState("peek", true);
-+        }
++        this.setState(null, true);
 +        break;
 +      case "popuphidden":
 +        this.popups.delete(event.target);
 +        break;
 +      case "TabSelect":
-+        this.setState(null);
++        this.setState(null, true);
 +        break;
 +      case "TabAttrModified":
 +        if (
@@ -16922,7 +16943,7 @@ index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c8
 +          event.target.hasAttribute("busy") &&
 +          event.target.selected
 +        ) {
-+          this.setState(null);
++          this.setState(null, true);
 +        }
 +        break;
 +    }
@@ -19314,10 +19335,10 @@ index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659
 +};
 diff --git a/browser/components/customizableui/PhonePreviews.sys.mjs b/browser/components/customizableui/PhonePreviews.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60ae4da093c
+index 0000000000000000000000000000000000000000..1e631ede1aa81f7dd133808607da81d2e18efb34
 --- /dev/null
 +++ b/browser/components/customizableui/PhonePreviews.sys.mjs
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,560 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -19340,6 +19361,7 @@ index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60a
 +
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  PageThumbs: "resource://gre/modules/PageThumbs.sys.mjs",
++  PhoneLayout: "moz-src:///browser/components/customizableui/PhoneLayout.sys.mjs",
 +  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 +  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
 +  SessionStore: "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
@@ -19630,6 +19652,13 @@ index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60a
 +      img.decoding = "sync";
 +      body.append(img);
 +    }
++    if (lazy.PhoneLayout.isBottomToolbar()) {
++      let [bar, picture] = body.children;
++      body.append(bar);
++      // The page gets the room that the bar leaves.
++      picture.style.cssText =
++        "display: block; width: 100%; flex: 1 1 0; min-height: 0; object-fit: cover; object-position: top;";
++    }
 +  },
 +
 +  /**
@@ -19826,9 +19855,19 @@ index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60a
 +        canvas = full;
 +      }
 +    }
-+    let { width, height } = toolbox.getBoundingClientRect();
++    await saveCanvas(
++      canvas,
++      PathUtils.join(folder(), LAST_PAGE),
++      "image/jpeg",
++      0.8
++    );
++    if (win.document.documentElement.hasAttribute("phone-autohide")) {
++      // Out of the window: keep its last picture.
++      return;
++    }
++    let { width, height, top } = toolbox.getBoundingClientRect();
 +    let image = await win.browsingContext.currentWindowGlobal.drawSnapshot(
-+      new win.DOMRect(0, 0, width, height),
++      new win.DOMRect(0, top, width, height),
 +      win.devicePixelRatio,
 +      "rgb(28, 27, 31)"
 +    );
@@ -19838,12 +19877,6 @@ index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60a
 +    bar.getContext("2d").drawImage(image, 0, 0);
 +    image.close();
 +    await saveCanvas(bar, PathUtils.join(folder(), LAST_TOOLBAR), "image/png");
-+    await saveCanvas(
-+      canvas,
-+      PathUtils.join(folder(), LAST_PAGE),
-+      "image/jpeg",
-+      0.8
-+    );
 +  },
 +
 +  /** Removes the pictures of tabs that are gone. */
@@ -19864,6 +19897,107 @@ index 0000000000000000000000000000000000000000..201466bba64c4867699cd6742131c60a
 +        await IOUtils.remove(path, { ignoreAbsent: true });
 +      }
 +    }
++  },
++};
+diff --git a/browser/components/customizableui/PhoneProgress.sys.mjs b/browser/components/customizableui/PhoneProgress.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f996035bf4686
+--- /dev/null
++++ b/browser/components/customizableui/PhoneProgress.sys.mjs
+@@ -0,0 +1,95 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * A thin bar along the edge of the page, next to the toolbox, that shows how far the selected tab
++ * is with loading its page.
++ */
++
++const { STATE_START, STATE_STOP, STATE_IS_NETWORK } = Ci.nsIWebProgressListener;
++
++// Nobody knows how much there is to load, so the bar moves on slower and slower
++// (see the transitions in phone-layout.css) to these points: until the server
++// answers, and until everything is loaded.
++const STARTED = 0.4;
++const ANSWERED = 0.95;
++
++class ProgressBar {
++  // Progress of the tabs that are loading: browser -> 0..1.
++  loading = new WeakMap();
++
++  constructor(win) {
++    this.win = win;
++    this.bar = win.document.createXULElement("box");
++    this.bar.id = "phone-progress";
++    win.document.getElementById("tabbrowser-tabbox").append(this.bar);
++    win.gBrowser.addTabsProgressListener(this);
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this);
++  }
++
++  handleEvent() {
++    this.bar.removeAttribute("done");
++    this.bar.removeAttribute("loading");
++    this.bar.style.setProperty("--phone-progress", 0);
++    this.show(this.win.gBrowser.selectedBrowser);
++  }
++
++  // Never goes back while the same page loads.
++  set(browser, value) {
++    this.loading.set(browser, Math.max(value, this.loading.get(browser) ?? 0));
++    this.show(browser);
++  }
++
++  show(browser) {
++    let value = this.loading.get(browser);
++    if (browser != this.win.gBrowser.selectedBrowser || value === undefined) {
++      return;
++    }
++    if (!this.bar.hasAttribute("loading")) {
++      this.bar.removeAttribute("done");
++      this.bar.style.setProperty("--phone-progress", 0);
++      // Starts at the left instead of where the last page ended.
++      this.bar.getBoundingClientRect();
++    }
++    this.bar.setAttribute("loading", value < ANSWERED ? "started" : "answered");
++    this.bar.style.setProperty("--phone-progress", value);
++  }
++
++  onStateChange(browser, webProgress, request, flags) {
++    if (!webProgress.isTopLevel || !(flags & STATE_IS_NETWORK)) {
++      return;
++    }
++    if (flags & STATE_START) {
++      let uri = request instanceof Ci.nsIChannel ? request.originalURI : null;
++      if (uri && !/^(https?|file|view-source)$/.test(uri.scheme)) {
++        return;
++      }
++      this.loading.delete(browser);
++      this.set(browser, STARTED);
++    } else if (flags & STATE_STOP && this.loading.has(browser)) {
++      this.loading.delete(browser);
++      if (browser == this.win.gBrowser.selectedBrowser) {
++        this.bar.setAttribute("done", "true");
++        this.bar.removeAttribute("loading");
++        this.bar.style.setProperty("--phone-progress", 1);
++      }
++    }
++  }
++
++  onLocationChange(browser, webProgress, request, uri, flags) {
++    if (
++      webProgress.isTopLevel &&
++      !(flags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT) &&
++      this.loading.has(browser)
++    ) {
++      this.set(browser, ANSWERED);
++    }
++  }
++}
++
++export const PhoneProgress = {
++  init(win) {
++    new ProgressBar(win);
 +  },
 +};
 diff --git a/browser/components/customizableui/PhonePullToRefresh.sys.mjs b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
@@ -20021,10 +20155,10 @@ index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2b554a96191e738bf6d822520449d42a8e45d0b
+index 0000000000000000000000000000000000000000..38f7dad164f0bb6c72eaa97a1075ce7a59ecfd82
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,937 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -20042,6 +20176,7 @@ index 0000000000000000000000000000000000000000..b2b554a96191e738bf6d822520449d42
 +import { PhoneAddressBar } from "moz-src:///browser/components/customizableui/PhoneAddressBar.sys.mjs";
 +import { PhoneBack } from "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs";
 +import { PhonePreviews } from "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs";
++import { PhoneProgress } from "moz-src:///browser/components/customizableui/PhoneProgress.sys.mjs";
 +
 +const lazy = {};
 +
@@ -20941,6 +21076,7 @@ index 0000000000000000000000000000000000000000..b2b554a96191e738bf6d822520449d42
 +      PhoneBack.init(win);
 +      PhonePreviews.init(win);
 +      PhoneAddressBar.init(win);
++      PhoneProgress.init(win);
 +      new AddressBarTap(win);
 +      new AddressBarSwipe(win);
 +    }
@@ -20981,10 +21117,10 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
        this.hide();
      } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a9b27175a9ca9e10881f36c82d8f2d52eb210bc4 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a0b1a3b5a5d4d5fe3120d3af08119310864ad86c 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,19 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,20 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
@@ -20998,6 +21134,7 @@ index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a9b27175a9ca9e10881f36c82d8f2d52
 +    "PhoneLayout.sys.mjs",
 +    "PhoneMenu.sys.mjs",
 +    "PhonePreviews.sys.mjs",
++    "PhoneProgress.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
 +    "PhoneSwipeHistory.sys.mjs",
 +    "PhoneTabs.sys.mjs",
@@ -21230,6 +21367,52 @@ index cd71f299b002c148ffa998b4606002066c2483fe..1aba0e80cd26508e2b9ac41ff82c5ab9
      return (
        this.shellSvc &&
        /**
+diff --git a/browser/components/preferences/config/appearance.mjs b/browser/components/preferences/config/appearance.mjs
+index 7675fab2253d0e962b3a2d5b9e7e4028d8dcf8fc..c4e683a037ab5af54c6aec2a3de882e261071129 100644
+--- a/browser/components/preferences/config/appearance.mjs
++++ b/browser/components/preferences/config/appearance.mjs
+@@ -144,6 +144,26 @@ Preferences.addSetting({
+ 
+ Preferences.addSetting({ id: "relatedSettingsBoxGroup" });
+ 
++// The address bar of the phone layout (PhoneAutohide.sys.mjs).
++Preferences.addAll([
++  { id: "browser.window.phone-layout.autohide", type: "string" },
++  { id: "browser.phone-layout.bottom-toolbar", type: "bool" },
++]);
++Preferences.addSetting({
++  id: "phoneBottomToolbar",
++  pref: "browser.phone-layout.bottom-toolbar",
++  visible: () =>
++    Services.prefs.getBoolPref("browser.window.phone-layout", false),
++});
++Preferences.addSetting({
++  id: "phoneAutohide",
++  pref: "browser.window.phone-layout.autohide",
++  visible: () =>
++    Services.prefs.getBoolPref("browser.window.phone-layout", false),
++  get: value => value == "always",
++  set: checked => (checked ? "always" : "never"),
++});
++
+ // Tracks the browser.uidensity pref so the uiDensity radio group and the
+ // auto-touch checkbox nested under its Standard option re-render when the
+ // density changes.
+@@ -309,6 +329,14 @@ SettingGroupManager.registerGroups({
+           },
+         ],
+       },
++      {
++        id: "phoneBottomToolbar",
++        l10nId: "appearance-phone-bottom-toolbar",
++      },
++      {
++        id: "phoneAutohide",
++        l10nId: "appearance-phone-autohide",
++      },
+     ],
+   },
+   windowDensity: {
 diff --git a/browser/components/preferences/findInPage.js b/browser/components/preferences/findInPage.js
 index ccec0d52940e7437847ccd26196fd85fcbef7443..521377f71a20e8e16f127497a3e06ebd47086dfc 100644
 --- a/browser/components/preferences/findInPage.js
@@ -21848,6 +22031,22 @@ index 4f065ffbaf812c27acef16735974cd3b0348917f..a2acaa8a23c3b472e06a1af9e73ff7b2
  main-context-menu-open-link-split-view =
      .label = Open Link in Split View
      .accesskey = M
+diff --git a/browser/locales/en-US/browser/preferences/preferences.ftl b/browser/locales/en-US/browser/preferences/preferences.ftl
+index 7556518dda4db489414e647d8de8f21a64f39a55..658b5be521cedf3e121389a1ce2c1dcd9d6f353e 100644
+--- a/browser/locales/en-US/browser/preferences/preferences.ftl
++++ b/browser/locales/en-US/browser/preferences/preferences.ftl
+@@ -810,6 +810,11 @@ performance-default-content-process-count =
+ browsing-group =
+   .label = Browsing
+ 
++appearance-phone-bottom-toolbar =
++    .label = Address bar at the bottom
++appearance-phone-autohide =
++    .label = Hide the address bar while scrolling down
++
+ browsing-use-smooth-scrolling =
+     .label = Use smooth scrolling
+     .accesskey = m
 diff --git a/browser/themes/shared/icons/window-firefox.svg b/browser/themes/shared/icons/window-firefox.svg
 index de648f47bf8a49a9350e715e9f6d7e6451ef3768..257474c6795d07da04ffe49cb26a2e5a51d11771 100644
 --- a/browser/themes/shared/icons/window-firefox.svg
@@ -21888,10 +22087,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b9c49a90b
+index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8dc53da9aa
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1539 @@
+@@ -0,0 +1,1566 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -21961,20 +22160,6 @@ index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b
 +      color: var(--toolbar-bgcolor, Canvas);
 +      pointer-events: none;
 +    }
-+  }
-+}
-+
-+@media -moz-pref("browser.window.phone-layout") and -moz-pref("browser.phone-layout.bottom-toolbar") {
-+  #navigator-toolbox {
-+    order: 1;
-+  }
-+
-+  #nav-bar {
-+    order: 1;
-+  }
-+
-+  .urlbarView:popover-open {
-+    position-area: block-start span-all;
 +  }
 +}
 +
@@ -22230,54 +22415,95 @@ index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b
 +  }
 +}
 +
-+/* Auto-hide of the bottom toolbox (see PhoneAutohide.sys.mjs). Out of the
-+ * layout the toolbox lets the content area grow into its place. */
-+@media -moz-pref("browser.window.phone-layout") and -moz-pref("browser.phone-layout.bottom-toolbar") {
-+  :root[phone-autohide] #navigator-toolbox {
-+    position: fixed;
-+    inset-inline: 0;
-+    inset-block-end: 0;
-+    z-index: var(--browser-area-z-index-toolbox-while-animating);
++/* Auto-hide of the toolbox (see PhoneAutohide.sys.mjs): it slides out of the
++ * window, and the content area grows into its place. */
++@media -moz-pref("browser.window.phone-layout") {
++  #navigator-toolbox {
 +    transition: transform 150ms ease-out;
 +  }
 +
-+  :root[phone-autohide="hidden"] #navigator-toolbox {
-+    transform: translateY(100%);
++  :root[phone-autohide] #navigator-toolbox {
++    position: fixed;
++    inset-inline: 0;
++    inset-block-start: 0;
++    transform: translateY(-100%);
 +  }
 +
 +  :root[phone-autohide-instant] #navigator-toolbox {
 +    transition: none;
 +  }
 +
-+  :root[phone-autohide="hidden"] #phone-autohide-handle {
-+    display: flex;
++  /* The line between the toolbox and the page. */
++  :root[phone-autohide] .browserContainer {
++    border-block-width: 0 !important;
++  }
++}
++
++/* The toolbox at the bottom. It goes to the top while the address is edited:
++ * the keyboard and the list of suggestions need the room below it. */
++@media -moz-pref("browser.window.phone-layout") and -moz-pref("browser.phone-layout.bottom-toolbar") {
++  #navigator-toolbox:not(:has(#urlbar[focused])) {
++    order: 1;
++    border-block: 1px solid color-mix(in srgb, currentColor 6%, transparent);
++    border-block-end: none;
++
++    ~ #browser .browserContainer {
++      border-block-width: 0 !important;
++    }
 +  }
 +
-+  #phone-autohide-handle {
-+    position: fixed;
-+    inset-inline: 0;
-+    inset-block-end: 0;
-+    z-index: var(--browser-area-z-index-toolbox-while-animating);
-+    height: 20px;
-+    align-items: end;
-+    justify-content: center;
-+    display: none;
++  :root[phone-autohide] #navigator-toolbox {
++    inset-block: auto 0;
++    transform: translateY(100%);
++  }
 +
-+    &::after {
-+      content: "";
-+      width: 64px;
-+      height: 4px;
-+      margin-block-end: 3px;
-+      border-radius: 2px;
-+      background: color-mix(in srgb, currentColor 50%, transparent);
++  #phone-toast {
++    inset-block-end: 80px !important;
++  }
++}
++
++/* Loading progress along the edge of the page at the toolbox
++ * (PhoneProgress.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  #phone-progress {
++    position: absolute;
++    inset-inline: 0;
++    inset-block-start: 0;
++    height: 3px;
++    z-index: 3;
++    pointer-events: none;
++    background: linear-gradient(to right, #b833e1, #9059ff, #5b6df8);
++    transform-origin: left;
++    transform: scaleX(var(--phone-progress, 0));
++    opacity: 0;
++
++    &[loading] {
++      opacity: 1;
++      transition: transform 5s cubic-bezier(0, 0.7, 0.3, 1);
++    }
++
++    &[loading="answered"] {
++      transition-duration: 12s;
++    }
++
++    &[done] {
++      transition:
++        transform 150ms ease-out,
++        opacity 200ms ease-out 150ms;
 +    }
 +  }
 +}
 +
-+/* Toolbar at the top: a single row like Firefox for Android, with the address
++@media -moz-pref("browser.window.phone-layout") and -moz-pref("browser.phone-layout.bottom-toolbar") {
++  #phone-progress {
++    inset-block: auto 0;
++  }
++}
++
++/* A single row like Firefox for Android, with the address
 + * bar between the back button and the tab counter. The address bar gets the
 + * whole row while it is being edited. */
-+@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++@media -moz-pref("browser.window.phone-layout") {
 +  #nav-bar {
 +    flex-wrap: nowrap;
 +    align-items: center;
@@ -22381,7 +22607,7 @@ index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b
 +
 +/* The extensions button shows itself while a panel hangs off it, and stays for
 + * a while. Keep it as an anchor without taking room in the one-row toolbar. */
-+@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++@media -moz-pref("browser.window.phone-layout") {
 +  #nav-bar #unified-extensions-button {
 +    flex: 0 0 0;
 +    width: 0;
@@ -23207,8 +23433,8 @@ index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b
 +  }
 +}
 +
-+/* Sizes of the top bar, which match Firefox for Android at the same scale. */
-+@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++/* Sizes of the bar, which match Firefox for Android at the same scale. */
++@media -moz-pref("browser.window.phone-layout") {
 +  :root:root {
 +    --urlbar-height: 46px;
 +  }
@@ -23287,7 +23513,7 @@ index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b
 +  }
 +}
 +
-+@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++@media -moz-pref("browser.window.phone-layout") {
 +  #urlbar {
 +    --urlbar-background-box-shadow-open: none;
 +    --urlbar-background-overhang-open: 0px;

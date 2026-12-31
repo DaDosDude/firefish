@@ -26,7 +26,8 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 
 **Browsing**
 - Pages and videos drawn by the GPU
-- Address bar on top; swipe it to go to the next tab
+- Address bar at the top or at the bottom; swipe it to go to the next tab
+- The address bar makes room while you scroll down, and shows how far a page is with loading
 - Swipe to go back and forward, pull down to refresh
 - Long press on links and pictures for their menu
 - Extensions (add-ons) from addons.mozilla.org, like uBlock Origin
@@ -53,6 +54,8 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
   `firefish-set-default` in the terminal and restart the phone (`firefish-set-default --undo` to go back).
 - An update closes Firefish if it is open. Your tabs are back when you open it again.
 - Installing Firefish switches on rotation for all Linux apps. Sailfish OS has that setting but doesn't show it.
+  Restart the phone once after the first installation, or Firefish stays in portrait.
+- The place of the address bar, and whether it hides while you scroll, are in Settings > Appearance.
 - Black window or a crash at the start: add `user_pref("gfx.webrender.software", true);` to `user.js` in the `profile`
   folder (see Privacy) to switch the GPU off, and please report it.
 
