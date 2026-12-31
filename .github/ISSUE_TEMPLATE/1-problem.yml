@@ -27,8 +27,6 @@ body:
         - In the menus, tabs or settings
         - With an extension
         - Somewhere else
-    validations:
-      required: true
   - type: dropdown
     id: often
     attributes:
@@ -37,8 +35,6 @@ body:
         - Every time
         - Sometimes
         - Only once so far
-    validations:
-      required: true
   - type: input
     id: phone
     attributes:
