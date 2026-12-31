@@ -1,0 +1,15 @@
+name: Idea
+description: Something that is missing or could work better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Does Firefox for Android have it? A screenshot of how it looks there helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you use it for?

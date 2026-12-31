@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or just want to chat?
+    url: https://forum.sailfishos.org/t/firefish-native-firefox-with-gpu-rendering-and-a-phone-layout/38689
+    about: The Firefish topic on the Sailfish OS forum
