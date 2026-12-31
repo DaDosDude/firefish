@@ -16580,6 +16580,118 @@ index 988e7fb6df602bb667cd4b7757ab7a938aa32ae3..95f6c416f11f00fbcc22092ee9441959
          this.#panel.openPopup(anchor, options, ...args);
          if (cancelCallback == this._openPopupCancelCallback) {
            // If still current, let go of the cancel callback since it will
+diff --git a/browser/components/customizableui/PhoneAddressBar.sys.mjs b/browser/components/customizableui/PhoneAddressBar.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5be90f8566ab03b8d6b34b87dd786c4d520d2987
+--- /dev/null
++++ b/browser/components/customizableui/PhoneAddressBar.sys.mjs
+@@ -0,0 +1,106 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Editing the address in the phone layout, like Firefox for Android: a button
++ * to go back to the page, one to clear the text, and buttons in the list to
++ * take over a search suggestion.
++ */
++
++import { createElement } from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++// Finger travel (CSS px) over the list that goes back to the page.
++const SWIPE_TRIGGER = 100;
++
++export const PhoneAddressBar = {
++  init(win) {
++    let { gURLBar, document: doc } = win;
++    let container = gURLBar.querySelector(".urlbar-input-container");
++
++    let back = createElement(doc, "button", "phone-urlbar-button");
++    back.id = "phone-urlbar-back";
++    back.setAttribute("aria-label", "Back to the page");
++    let clear = createElement(doc, "button", "phone-urlbar-button");
++    clear.id = "phone-urlbar-clear";
++    clear.setAttribute("aria-label", "Clear");
++    for (let [button, action] of [
++      [back, () => this.cancel(win)],
++      [clear, () => gURLBar.search("")],
++    ]) {
++      button.tabIndex = -1;
++      // Keeps the focus, and with it the keyboard and the button itself.
++      button.addEventListener("mousedown", event => {
++        event.preventDefault();
++        event.stopPropagation();
++      });
++      button.addEventListener("click", event => {
++        event.stopPropagation();
++        action();
++      });
++    }
++    container.prepend(back);
++    container.append(clear);
++
++    let { panel } = gURLBar.view;
++    for (let type of ["mousedown", "mouseup", "click"]) {
++      panel.addEventListener(type, event => this.onFill(win, event), true);
++    }
++    this.listenForSwipe(win, panel);
++  },
++
++  /**
++   * Leaves the address bar as it was, and goes back to the page.
++   *
++   * @param {Window} win
++   */
++  cancel(win) {
++    let { gURLBar, gBrowser } = win;
++    gURLBar.view.close();
++    gURLBar.handleRevert();
++    gBrowser.selectedBrowser.focus();
++    if (gURLBar.focused) {
++      gURLBar.blur();
++    }
++  },
++
++  onFill(win, event) {
++    let button = event.target.closest?.(".urlbarView-button-phone-fill");
++    if (!button) {
++      return;
++    }
++    // Not a pick of the row.
++    event.preventDefault();
++    event.stopPropagation();
++    if (event.type == "click") {
++      let { payload } = button.closest(".urlbarView-row").result;
++      win.gURLBar.search(payload.suggestion);
++    }
++  },
++
++  listenForSwipe(win, panel) {
++    let start = null;
++    panel.addEventListener(
++      "touchstart",
++      event => {
++        let [touch] = event.touches;
++        start =
++          event.touches.length == 1
++            ? { x: touch.clientX, y: touch.clientY }
++            : null;
++      },
++      { passive: true }
++    );
++    panel.addEventListener("touchend", event => {
++      let [touch] = event.changedTouches;
++      let x = start ? touch.clientX - start.x : 0;
++      let y = start ? touch.clientY - start.y : 0;
++      start = null;
++      if (x >= SWIPE_TRIGGER && x > 2 * Math.abs(y)) {
++        event.preventDefault();
++        this.cancel(win);
++      }
++    });
++    panel.addEventListener("touchcancel", () => (start = null));
++  },
++};
 diff --git a/browser/components/customizableui/PhoneAutohide.sys.mjs b/browser/components/customizableui/PhoneAutohide.sys.mjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..737a00e45ac37fc03cf32aaa88abc9c85ce6e530
@@ -19889,10 +20001,10 @@ index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..31107b87549d3149579df79703480b7ac82afbc0
+index 0000000000000000000000000000000000000000..b2b554a96191e738bf6d822520449d42a8e45d0b
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,933 @@
+@@ -0,0 +1,935 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -19907,6 +20019,7 @@ index 0000000000000000000000000000000000000000..31107b87549d3149579df79703480b7a
 +  createElement,
 +  createIcon,
 +} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++import { PhoneAddressBar } from "moz-src:///browser/components/customizableui/PhoneAddressBar.sys.mjs";
 +import { PhoneBack } from "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs";
 +import { PhonePreviews } from "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs";
 +
@@ -20807,6 +20920,7 @@ index 0000000000000000000000000000000000000000..31107b87549d3149579df79703480b7a
 +    if (lazy.PhoneLayout.isActive() && win.toolbar.visible) {
 +      PhoneBack.init(win);
 +      PhonePreviews.init(win);
++      PhoneAddressBar.init(win);
 +      new AddressBarTap(win);
 +      new AddressBarSwipe(win);
 +    }
@@ -20847,13 +20961,14 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
        this.hide();
      } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..8a84a8ab96230ed5e29e175403662e649191c3bf 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a9b27175a9ca9e10881f36c82d8f2d52eb210bc4 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,18 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,19 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
++    "PhoneAddressBar.sys.mjs",
 +    "PhoneAutohide.sys.mjs",
 +    "PhoneBack.sys.mjs",
 +    "PhoneBookmark.sys.mjs",
@@ -21226,6 +21341,205 @@ index 997a51c45b078c26d730f14cf6b8397a70c16b01..d4d904904f4ad382f5893b5eff9404ce
           orient="vertical">
      <html:div role="document"
                aria-labelledby="select-translations-panel-header"
+diff --git a/browser/components/urlbar/UrlbarPrefs.sys.mjs b/browser/components/urlbar/UrlbarPrefs.sys.mjs
+index f4a2e054260e0680ed6903c8c0d234b2b2882e5b..47619c0965c51897ea0817f2fe97354712e72c1d 100644
+--- a/browser/components/urlbar/UrlbarPrefs.sys.mjs
++++ b/browser/components/urlbar/UrlbarPrefs.sys.mjs
+@@ -798,6 +798,7 @@ const PREF_OTHER_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
+   ["browser.ml.enable", false],
+   ["browser.nova.enabled", false],
+   ["browser.search.openintab", false],
++  ["browser.window.phone-layout", false],
+   ["browser.search.suggest.enabled", true],
+   ["browser.search.suggest.enabled.private", false],
+   ["browser.search.widget.new", true],
+@@ -895,6 +896,7 @@ let inParent =
+  */
+ function makeDefaultResultGroups({
+   showSearchSuggestionsFirst,
++  maxSearchSuggestions = null,
+   separateSemanticGroup = false,
+   showTemporalSuggestions = false,
+ }) {
+@@ -969,6 +971,8 @@ function makeDefaultResultGroups({
+       {
+         children: [
+           {
++            // Not on the parent, where it is ignored because of the flex.
++            maxResultCount: maxSearchSuggestions ?? undefined,
+             flexChildren: true,
+             children: [
+               {
+@@ -1038,6 +1042,9 @@ function makeDefaultResultGroups({
+     // Top sites, then recent searches and temporal suggestions split 7:3:3.
+     mainGroup.children[0].flex = 7;
+     mainGroup.children[1].flex = 6;
++  } else if (maxSearchSuggestions && showSearchSuggestionsFirst) {
++    mainGroup.children[0].flex = 1;
++    mainGroup.children[1].flex = 2;
+   } else {
+     mainGroup.children[0].flex = 2;
+     mainGroup.children[1].flex = 1;
+@@ -1346,6 +1353,10 @@ class Preferences {
+             showSearchSuggestionsFirst,
+             separateSemanticGroup,
+             showTemporalSuggestions,
++            // Leaves room for the user's own sites above the keyboard.
++            maxSearchSuggestions: this.get("browser.window.phone-layout")
++              ? 3
++              : null,
+           })
+         );
+       }
+diff --git a/browser/components/urlbar/UrlbarProviderAutofill.sys.mjs b/browser/components/urlbar/UrlbarProviderAutofill.sys.mjs
+index 17c78e027d6a46c907787dc1ac437564b3efc9df..3b61ef0d605573f4127fe86873194008d8c40f0a 100644
+--- a/browser/components/urlbar/UrlbarProviderAutofill.sys.mjs
++++ b/browser/components/urlbar/UrlbarProviderAutofill.sys.mjs
+@@ -154,12 +154,26 @@ const SQL_AUTOFILL_FRECENCY_THRESHOLD = `total_fixed_host_frecency >= (
+     SELECT value FROM autofill_frecency_threshold
+   )`;
+ 
++// The phone layout completes every site that was visited, like Firefox for
++// Android does. Typing an address is more work there.
++const PHONE_LAYOUT = Services.prefs.getBoolPref(
++  "browser.window.phone-layout",
++  false
++);
++const ORIGIN_QUERY_WITH = PHONE_LAYOUT
++  ? "WITH autofill_frecency_threshold(value) AS (SELECT 2.0)"
++  : SQL_AUTOFILL_WITH;
++const ORIGIN_QUERY_FRECENCY = PHONE_LAYOUT
++  ? `(SELECT 1.0 + total(max(frecency, 1)) FROM moz_places
++      WHERE origin_id = o.id AND visit_count > 0 AND hidden = 0)`
++  : ORIGIN_FRECENCY_FIELD;
++
+ function originQuery(where, { preferHttps = false } = {}) {
+   // `frecency`, `n_bookmarks` and `visited` are partitioned by the fixed host,
+   // without `www.`. `host_prefix` instead is partitioned by full host, because
+   // we assume a prefix may not work regardless of `www.`.
+   let selectAnyRecentTyped = where.includes("any_recent_typed")
+-    ? `MAX(${ORIGIN_FRECENCY_FIELD} > 1) OVER (PARTITION BY fixup_url(host))`
++    ? `MAX(${ORIGIN_QUERY_FRECENCY} > 1) OVER (PARTITION BY fixup_url(host))`
+     : "0";
+   let selectTitle;
+   let joinBookmarks;
+@@ -172,11 +186,11 @@ function originQuery(where, { preferHttps = false } = {}) {
+   }
+ 
+   let hostPrefixOrder = preferHttps
+-    ? `prefix = "https://" DESC, ${ORIGIN_FRECENCY_FIELD} DESC, id DESC`
+-    : `${ORIGIN_FRECENCY_FIELD} DESC, prefix = "https://" DESC, id DESC`;
++    ? `prefix = "https://" DESC, ${ORIGIN_QUERY_FRECENCY} DESC, id DESC`
++    : `${ORIGIN_QUERY_FRECENCY} DESC, prefix = "https://" DESC, id DESC`;
+ 
+   return `/* do not warn (bug no): cannot use an index to sort */
+-    ${SQL_AUTOFILL_WITH},
++    ${ORIGIN_QUERY_WITH},
+     origins(
+       id,
+       prefix,
+@@ -197,8 +211,8 @@ function originQuery(where, { preferHttps = false } = {}) {
+       ),
+       host,
+       fixup_url(host),
+-      total(${ORIGIN_FRECENCY_FIELD}) OVER (PARTITION BY fixup_url(host)),
+-      ${ORIGIN_FRECENCY_FIELD},
++      total(${ORIGIN_QUERY_FRECENCY}) OVER (PARTITION BY fixup_url(host)),
++      ${ORIGIN_QUERY_FRECENCY},
+       total(
+         (SELECT total(foreign_count) FROM moz_places WHERE origin_id = o.id)
+       ) OVER (PARTITION BY fixup_url(host)),
+diff --git a/browser/components/urlbar/UrlbarProviderTopSites.sys.mjs b/browser/components/urlbar/UrlbarProviderTopSites.sys.mjs
+index 612107e07544e8341afcc742aed845146346502e..20c7180c2a658f1f7c06d20c941756b24f44aee0 100644
+--- a/browser/components/urlbar/UrlbarProviderTopSites.sys.mjs
++++ b/browser/components/urlbar/UrlbarProviderTopSites.sys.mjs
+@@ -153,6 +153,10 @@ export class UrlbarProviderTopSites extends UrlbarProvider {
+       queryContext.maxResults,
+       lazy.TOP_SITES_MAX_SITES_PER_ROW * UrlbarProviderTopSites.topSitesRows
+     );
++    if (lazy.UrlbarPrefs.get("browser.window.phone-layout")) {
++      // Search engines are not sites to go to.
++      sites = sites.filter(link => !link.searchTopSite);
++    }
+     sites = sites.slice(0, numTopSites);
+ 
+     sites = sites.map(link => {
+diff --git a/browser/components/urlbar/content/UrlbarView.mjs b/browser/components/urlbar/content/UrlbarView.mjs
+index 82852e1a20700ae1d737f0481f28883d3d01c173..c9bcc8be04ebe72871b10b8da5e731fdee61d3c8 100644
+--- a/browser/components/urlbar/content/UrlbarView.mjs
++++ b/browser/components/urlbar/content/UrlbarView.mjs
+@@ -2173,6 +2173,10 @@ export class UrlbarView {
+       return true;
+     }
+ 
++    if (this.#phoneButton(oldResult) != this.#phoneButton(newResult)) {
++      return true;
++    }
++
+     if (this.#hasMenuButton(newResult) != item._buttons.has("result-menu")) {
+       return true;
+     }
+@@ -2194,6 +2198,32 @@ export class UrlbarView {
+     return newResult.testForceNewContent;
+   }
+ 
++  /**
++   * The phone layout has one button in a row instead of a menu.
++   *
++   * @param {UrlbarResult} result
++   * @returns {?string}
++   *   "fill" to edit a search suggestion, "dismiss" to remove a site or an
++   *   earlier search, or null.
++   */
++  #phoneButton(result) {
++    if (
++      !UrlbarPrefs.get("browser.window.phone-layout") ||
++      this.input.sapName != "urlbar" ||
++      result.heuristic
++    ) {
++      return null;
++    }
++    if (
++      result.type == UrlbarShared.RESULT_TYPE.SEARCH &&
++      result.source == UrlbarShared.RESULT_SOURCE.SEARCH &&
++      result.payload.suggestion
++    ) {
++      return "fill";
++    }
++    return result.payload.isBlockable ? "dismiss" : null;
++  }
++
+   /**
+    * @param {ResultRow} item
+    * @param {UrlbarResult} oldResult
+@@ -2240,6 +2270,17 @@ export class UrlbarView {
+       item._buttons.get("tip").textContent = result.payload.buttonText;
+     }
+ 
++    let phoneButton = this.#phoneButton(result);
++    if (phoneButton) {
++      this.#addRowButton(item, {
++        name: "phone-" + phoneButton,
++        command: phoneButton == "dismiss" ? "dismiss" : undefined,
++        attributes: {
++          "aria-label": phoneButton == "dismiss" ? "Remove" : "Edit",
++        },
++      });
++    }
++
+     let hasResultMenu = this.#hasMenuButton(result);
+     item.toggleAttribute("has-menu-button", hasResultMenu);
+     if (hasResultMenu) {
+@@ -4338,6 +4379,9 @@ export class UrlbarView {
+    *   second row.
+    */
+   #hasMenuButton(result) {
++    if (this.#phoneButton(result)) {
++      return false;
++    }
+     return (
+       (!result.heuristic && this.#canOpenInNewTarget(result)) ||
+       !!this.#getResultMenuCommands(result)
 diff --git a/browser/extensions/newtab/content-src/components/Base/_Grid.scss b/browser/extensions/newtab/content-src/components/Base/_Grid.scss
 index b21d7f9de5b6c3060f82c6b70eed1b94b37c0972..8eb5a7d6e303edaa95fac05f93cc768c9c2278db 100644
 --- a/browser/extensions/newtab/content-src/components/Base/_Grid.scss
@@ -21554,10 +21868,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..446300ce7f4bd1cce8a279f97f4ce487c2372930
+index 0000000000000000000000000000000000000000..660f6f3af78f28b2501d08cdc3560e2b9c49a90b
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1346 @@
+@@ -0,0 +1,1539 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -22902,6 +23216,199 @@ index 0000000000000000000000000000000000000000..446300ce7f4bd1cce8a279f97f4ce487
 +@media -moz-pref("browser.window.phone-layout") {
 +  #statuspanel {
 +    display: none;
++  }
++}
++
++/* Editing the address, like Firefox for Android: the list fills the window
++ * below the bar, with a button to go back to the page. */
++@media -moz-pref("browser.window.phone-layout") {
++  .phone-urlbar-button {
++    display: none;
++    appearance: none;
++    flex: none;
++    width: 40px;
++    height: 40px;
++    margin: 0;
++    padding: 0;
++    border: none;
++    background: center / 20px no-repeat;
++    color: inherit;
++    fill: currentColor;
++    -moz-context-properties: fill;
++  }
++
++  #phone-urlbar-back {
++    background-image: url("chrome://browser/skin/back.svg");
++
++    &:dir(rtl) {
++      transform: scaleX(-1);
++    }
++  }
++
++  #phone-urlbar-clear {
++    background-image: url("chrome://global/skin/icons/close.svg");
++    background-size: 16px;
++  }
++
++  #urlbar[focused] {
++    #phone-urlbar-back,
++    .urlbar-input-container:has(.urlbar-input:not(:placeholder-shown)) > #phone-urlbar-clear {
++      display: block;
++    }
++
++    .urlbar-go-button,
++    #identity-box,
++    #trust-icon-container,
++    #trust-label,
++    #tracking-protection-icon-container,
++    #page-action-buttons {
++      display: none;
++    }
++  }
++}
++
++@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("browser.phone-layout.bottom-toolbar")) {
++  #urlbar {
++    --urlbar-background-box-shadow-open: none;
++    --urlbar-background-overhang-open: 0px;
++    --urlbar-input-growth-open-block: 0px;
++    --urlbar-input-growth-open-inline: 0px;
++    --urlbarview-background-color-selected: color-mix(in srgb, currentColor 9%, transparent);
++    --urlbarview-text-color-selected: currentColor;
++    --urlbarview-border-radius: 13px;
++  }
++
++  :root:not([lwtheme]) #urlbar {
++    --urlbar-background-color-focus: light-dark(#e7e7ec, #302f33);
++  }
++
++  #urlbar[popover-open] > .urlbar-background {
++    inset: 0;
++    border-radius: var(--urlbar-background-border-radius);
++    clip-path: none;
++  }
++
++  #urlbar > .urlbarView > .urlbarView-background {
++    display: none;
++  }
++
++  #urlbar > .urlbarView:popover-open {
++    position-area: block-end span-all;
++    margin: 7px 0 0;
++    padding: 5px 6px 0;
++    height: calc(100% - 7px);
++    max-height: none;
++    background-color: light-dark(#f9f9fb, #1c1b1f);
++
++    :root[lwtheme] & {
++      background-color: var(--toolbar-field-background-color-focus);
++    }
++  }
++
++  #urlbar .urlbarView-results {
++    overflow-x: hidden;
++  }
++
++  #urlbar .urlbarView-row {
++    :root &:not([type="tip"], [type="dynamic"]) {
++      --urlbarview-row-extra-padding-block: 3px;
++    }
++
++    &[has-url]:not([type="switchtab"], [type="remotetab"], [sponsored], [restyled-search])
++      > .urlbarView-row-inner
++      > .urlbarView-row-body
++      > .urlbarView-row-body-top {
++      display: block;
++
++      > .urlbarView-row-body-top-no-wrap {
++        max-width: 100%;
++
++        > .urlbarView-title-separator {
++          display: none;
++        }
++
++        > .urlbarView-title {
++          display: -webkit-box;
++          -webkit-box-orient: vertical;
++          -webkit-line-clamp: 2;
++          white-space: normal;
++          overflow-wrap: anywhere;
++          mask-image: none;
++        }
++      }
++
++      > .urlbarView-url {
++        margin-top: 2px;
++        text-overflow: ellipsis;
++        mask-image: none;
++        color: var(--urlbarview-text-color-secondary);
++      }
++    }
++  }
++
++  /* Open tabs, here or on another device: the site first, then where it is. */
++  #urlbar .urlbarView-row:is([type="switchtab"], [type="remotetab"]) {
++    .urlbarView-row-body-top {
++      display: flex;
++      flex-direction: column;
++      align-items: flex-start;
++    }
++
++    .urlbarView-row-body-top-no-wrap {
++      display: contents;
++    }
++
++    .urlbarView-title-separator {
++      display: none;
++    }
++
++    .urlbarView-title,
++    .urlbarView-url {
++      max-width: 100%;
++      overflow: hidden;
++      text-overflow: ellipsis;
++      white-space: nowrap;
++      mask-image: none;
++    }
++
++    .urlbarView-url {
++      order: 1;
++      margin-top: 2px;
++      visibility: visible;
++      color: var(--urlbarview-text-color-secondary);
++    }
++
++    .urlbarView-switchToTab-accessory,
++    .urlbarView-action {
++      order: 2;
++    }
++
++    .urlbarView-action {
++      box-sizing: border-box;
++      max-width: 100%;
++      margin: 6px 0 2px;
++      overflow: hidden;
++      text-overflow: ellipsis;
++      visibility: visible;
++      animation: none;
++    }
++  }
++
++  #urlbar .urlbarView-button:is(.urlbarView-button-phone-fill, .urlbarView-button-phone-dismiss) {
++    width: 44px;
++    height: 44px;
++    margin: 0;
++    background: center / 16px no-repeat;
++    color: inherit;
++  }
++
++  .urlbarView-button-phone-fill {
++    background-image: url("chrome://global/skin/icons/shaft-arrow-up.svg") !important;
++    rotate: -45deg;
++  }
++
++  .urlbarView-button-phone-dismiss {
++    background-image: url("chrome://global/skin/icons/close.svg") !important;
 +  }
 +}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css

@@ -78,3 +78,7 @@ pref("layout.spellcheckDefault", 0);
 // The keyboard keeps the word being typed as a composition: suggest while it is typed too,
 // not only after a space or period.
 pref("browser.urlbar.keepPanelOpenDuringImeComposition", true);
+// No popular searches of other people in the address bar.
+pref("browser.urlbar.suggest.trending", false);
+// Buttons for the Tab key.
+pref("browser.urlbar.suggest.quickactions", false);

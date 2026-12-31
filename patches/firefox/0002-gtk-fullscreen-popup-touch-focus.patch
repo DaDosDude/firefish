@@ -11,7 +11,7 @@ index caf62b90e5ef4493da4e3475678418d129c1de25..bbc034fe48a0d0b420e9b660cb325db6
  using namespace mozilla;
  using namespace mozilla::widget;
 diff --git a/widget/gtk/IMContextWrapper.cpp b/widget/gtk/IMContextWrapper.cpp
-index 59fb04890d8cb335dc340c0d81b66e43b85aefed..2233d0ae7ec6ae6fd5f5b444c2f5e95a5d666ae4 100644
+index 59fb04890d8cb335dc340c0d81b66e43b85aefed..952dbbf5f1d1e80eb08f2e4c173c5b9231e812dd 100644
 --- a/widget/gtk/IMContextWrapper.cpp
 +++ b/widget/gtk/IMContextWrapper.cpp
 @@ -1534,6 +1534,14 @@ void IMContextWrapper::SetInputContext(nsWindow* aCaller,
@@ -29,7 +29,17 @@ index 59fb04890d8cb335dc340c0d81b66e43b85aefed..2233d0ae7ec6ae6fd5f5b444c2f5e95a
      return;
    }
  
-@@ -1614,6 +1622,10 @@ void IMContextWrapper::SetInputPurposeAndInputHints() {
+@@ -1595,7 +1603,8 @@ void IMContextWrapper::SetInputPurposeAndInputHints() {
+     purpose = GTK_INPUT_PURPOSE_DIGITS;
+   } else if (mInputContext.mHTMLInputMode.EqualsLiteral("tel")) {
+     purpose = GTK_INPUT_PURPOSE_PHONE;
+-  } else if (mInputContext.mHTMLInputMode.EqualsLiteral("url")) {
++  } else if (mInputContext.mHTMLInputMode.EqualsLiteral("url") ||
++             mInputContext.mHTMLInputMode.EqualsLiteral("mozAwesomebar")) {
+     purpose = GTK_INPUT_PURPOSE_URL;
+   }
+   // Search by type and inputmode isn't supported on GTK.
+@@ -1614,6 +1623,10 @@ void IMContextWrapper::SetInputPurposeAndInputHints() {
      hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
    } else if (mInputContext.mAutocapitalize.EqualsLiteral("words")) {
      hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
@@ -40,7 +50,7 @@ index 59fb04890d8cb335dc340c0d81b66e43b85aefed..2233d0ae7ec6ae6fd5f5b444c2f5e95a
    }
  
    g_object_set(currentContext, "input-hints", hints, nullptr);
-@@ -2074,6 +2086,21 @@ gboolean IMContextWrapper::OnRetrieveSurroundingNative(GtkIMContext* aContext) {
+@@ -2074,6 +2087,21 @@ gboolean IMContextWrapper::OnRetrieveSurroundingNative(GtkIMContext* aContext) {
    NS_ConvertUTF16toUTF8 utf8Str(nsDependentSubstring(uniStr, 0, cursorPos));
    uint32_t cursorPosInUTF8 = utf8Str.Length();
    AppendUTF16toUTF8(nsDependentSubstring(uniStr, cursorPos), utf8Str);
