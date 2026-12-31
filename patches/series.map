@@ -60,6 +60,7 @@
 0006-fenix-style-ui.patch services/fxaccounts/FxAccountsDevice.sys.mjs
 0009-cubeb-pulse-optional-no-restore-id.patch third_party/rust/cubeb-pulse/*
 
+0010-egl-plain-swap-buffers-for-hybris.patch gfx/webrender_bindings/RenderCompositorEGL.cpp
 0010-egl-plain-swap-buffers-for-hybris.patch gfx/gl/GLContextProviderEGL.cpp
 
 0011-hosts-file-index-and-faster-start.patch netwerk/dns/*

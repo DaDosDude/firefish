@@ -45,3 +45,29 @@ index d128fc69d484ff47368e0e226b2ca6dea2a5d2ec..335fa040dcd04b80e4659d2015dc34cd
      return mEgl->fSwapBuffers(surface);
    } else {
      return false;
+diff --git a/gfx/webrender_bindings/RenderCompositorEGL.cpp b/gfx/webrender_bindings/RenderCompositorEGL.cpp
+index 63c39416c1de7e45edc8d8ab3263e192562e907a..c896b3a02f3602fd9cac12be161b2c7d74704731 100644
+--- a/gfx/webrender_bindings/RenderCompositorEGL.cpp
++++ b/gfx/webrender_bindings/RenderCompositorEGL.cpp
+@@ -319,12 +319,20 @@ LayoutDeviceIntSize RenderCompositorEGL::GetBufferSize() {
+ }
+ 
+ bool RenderCompositorEGL::UseWindowPartialPresent() {
+-  return gfx::gfxVars::WebRenderMaxPartialPresentRects() > 0;
++  return GetMaxPartialPresentRects() > 0;
+ }
+ 
+ bool RenderCompositorEGL::RequestFullRender() { return false; }
+ 
+ uint32_t RenderCompositorEGL::GetMaxPartialPresentRects() {
++#ifdef MOZ_WIDGET_GTK
++  // Android's Adreno driver through libhybris: the window flickers between old
++  // and new content when only the changed part is drawn (Xperia 1 IV).
++  if (!StaticPrefs::gfx_egl_swap_buffers_with_damage_enabled_AtStartup() &&
++      gl()->Vendor() == gl::GLVendor::Qualcomm) {
++    return 0;
++  }
++#endif
+   return gfx::gfxVars::WebRenderMaxPartialPresentRects();
+ }
+ 

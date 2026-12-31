@@ -372,10 +372,10 @@ index 7ca6a9fc7a633984913ae23594477ab6130fa5db..0c9fafed1af485d3dc0f91caaa534705
    float mAspectRatioSaved = 0.0f;
 diff --git a/widget/gtk/nsWindowWaylandWorkarounds.cpp b/widget/gtk/nsWindowWaylandWorkarounds.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c486af2e6fe3bc4a313ba086041c6974508b35d
+index 0000000000000000000000000000000000000000..84614bc423d9fc4f1934adc6ebc7c9e7ac296e0c
 --- /dev/null
 +++ b/widget/gtk/nsWindowWaylandWorkarounds.cpp
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,339 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -391,8 +391,10 @@ index 0000000000000000000000000000000000000000..2c486af2e6fe3bc4a313ba086041c697
 +#include "mozilla/dom/WheelEventBinding.h"
 +#include "nsITimer.h"
 +#include "nsIRollupListener.h"
++#include "nsMenuPopupFrame.h"
 +#include "nsThreadUtils.h"
 +#include "nsWindow.h"
++#include "nsXULPopupManager.h"
 +
 +using namespace mozilla;
 +using namespace mozilla::widget;
@@ -415,15 +417,39 @@ index 0000000000000000000000000000000000000000..2c486af2e6fe3bc4a313ba086041c697
 +  nsIRollupListener* listener = nsIWidget::GetActiveRollupListener();
 +  nsCOMPtr<nsIWidget> rollupWidget =
 +      listener ? listener->GetRollupWidget() : nullptr;
-+  if (!rollupWidget) {
-+    return;
++  if (rollupWidget) {
++    AutoTArray<nsIWidget*, 5> chain;
++    listener->GetSubmenuWidgetChain(&chain);
++    aPopups.AppendElement(rollupWidget);
++    for (nsIWidget* widget : chain) {
++      aPopups.AppendElement(widget);
++    }
 +  }
-+  AutoTArray<nsIWidget*, 5> chain;
-+  listener->GetSubmenuWidgetChain(&chain);
-+  aPopups.AppendElement(rollupWidget);
-+  for (nsIWidget* widget : chain) {
-+    aPopups.AppendElement(widget);
++  // Panels that stay open when something else is tapped (noautohide, such as
++  // the questions while an extension is installed) never roll up, so the
++  // listener does not know them.
++  if (nsXULPopupManager* pm = nsXULPopupManager::GetInstance()) {
++    AutoTArray<nsMenuPopupFrame*, 8> frames;
++    pm->GetVisiblePopups(frames);
++    for (nsMenuPopupFrame* frame : frames) {
++      nsIWidget* widget = frame->GetPopupType() == PopupType::Tooltip
++                              ? nullptr
++                              : frame->GetWidget();
++      if (widget && !aPopups.Contains(widget)) {
++        aPopups.AppendElement(widget);
++      }
++    }
 +  }
++}
++
++// Whether a popup belongs to a window, directly or through other popups.
++static bool IsPopupOf(GtkWidget* aPopup, GtkWidget* aWindow) {
++  GtkWindow* window =
++      aPopup && GTK_IS_WINDOW(aPopup) ? GTK_WINDOW(aPopup) : nullptr;
++  while (window && GTK_WIDGET(window) != aWindow) {
++    window = gtk_window_get_transient_for(window);
++  }
++  return !!window;
 +}
 +
 +void nsWindow::ScrollPopupByTouch(const LayoutDeviceIntPoint& aPoint,
@@ -487,6 +513,7 @@ index 0000000000000000000000000000000000000000..2c486af2e6fe3bc4a313ba086041c697
 +      auto* gdkWindow = (GdkWindow*)widget->GetNativeData(NS_NATIVE_WINDOW);
 +      nsWindow* window = gdkWindow ? FromGdkWindow(gdkWindow) : nullptr;
 +      if (window && window != this && !window->IsDestroyed() &&
++          IsPopupOf(window->GetGtkWidget(), GetGtkWidget()) &&
 +          is_mouse_in_window(gdkWindow, aEvent->x_root, aEvent->y_root)) {
 +        target = window;
 +        break;
