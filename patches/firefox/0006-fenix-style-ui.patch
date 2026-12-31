@@ -19889,10 +19889,10 @@ index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6377e21ead0ea4bea16c304a10cded527663fba6
+index 0000000000000000000000000000000000000000..31107b87549d3149579df79703480b7ac82afbc0
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,780 @@
+@@ -0,0 +1,933 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -20446,6 +20446,158 @@ index 0000000000000000000000000000000000000000..6377e21ead0ea4bea16c304a10cded52
 +}
 +
 +/**
++ * Tapping and long-pressing the address bar: both select the whole address, to
++ * type over it or copy it, and a long press opens the edit menu. APZ gives up
++ * taps and long taps on the smallest movement, which a real finger always has,
++ * so the phone layout recognizes them itself.
++ */
++class AddressBarTap {
++  constructor(win) {
++    this.win = win;
++    this.target = win.document.getElementById("urlbar-container");
++    for (let type of [
++      "touchstart",
++      "touchmove",
++      "touchend",
++      "touchcancel",
++      "contextmenu",
++    ]) {
++      this.target.addEventListener(type, this, {
++        capture: true,
++        passive: false,
++      });
++    }
++  }
++
++  handleEvent(event) {
++    if (event.type == "contextmenu") {
++      if (
++        this.press &&
++        event != this.menuEvent &&
++        event.inputSource == event.MOZ_SOURCE_TOUCH
++      ) {
++        // APZ's long tap of the same finger.
++        event.preventDefault();
++        event.stopImmediatePropagation();
++      }
++      return;
++    }
++    switch (event.type) {
++      case "touchstart":
++        this.cancel();
++        this.onStart(event);
++        break;
++      case "touchmove": {
++        let { press } = this;
++        let touch = event.touches[0];
++        if (
++          press &&
++          !press.done &&
++          Math.hypot(touch.clientX - press.x, touch.clientY - press.y) >
++            SWIPE_SLOP
++        ) {
++          this.cancel();
++        }
++        break;
++      }
++      case "touchend":
++        this.onEnd(event);
++        break;
++      default:
++        this.cancel();
++    }
++  }
++
++  onStart(event) {
++    let { gURLBar } = this.win;
++    if (
++      event.touches.length != 1 ||
++      !lazy.PhoneLayout.isActive() ||
++      event.target != gURLBar.inputField
++    ) {
++      return;
++    }
++    let { clientX: x, clientY: y, screenX, screenY } = event.touches[0];
++    this.press = {
++      x,
++      y,
++      screenX,
++      screenY,
++      done: false,
++      timer: this.win.setTimeout(
++        () => this.onLongPress(),
++        Services.prefs.getIntPref("ui.click_hold_context_menus.delay", 500)
++      ),
++    };
++  }
++
++  onEnd(event) {
++    let { press } = this;
++    this.cancel();
++    if (!press) {
++      return;
++    }
++    if (press.done) {
++      event.preventDefault();
++      return;
++    }
++    let { gURLBar } = this.win;
++    let { inputField } = gURLBar;
++    let edited = gURLBar.getAttribute("pageproxystate") != "valid";
++    let allSelected =
++      inputField.selectionStart == 0 &&
++      inputField.selectionEnd == inputField.value.length;
++    event.preventDefault();
++    if (gURLBar.focused) {
++      // Puts the caret there, and brings back a keyboard that was closed.
++      for (let type of ["mousedown", "mouseup"]) {
++        this.win.synthesizeMouseEvent(type, press.x, press.y, {
++          button: 0,
++          clickCount: 1,
++          inputSource: this.win.MouseEvent.MOZ_SOURCE_TOUCH,
++        });
++      }
++      if (edited || allSelected) {
++        return;
++      }
++    }
++    this.selectAll();
++    gURLBar.view.autoOpen({ event: new this.win.MouseEvent("mousedown") });
++  }
++
++  onLongPress() {
++    let { press, win } = this;
++    press.done = true;
++    this.selectAll();
++    this.menuEvent = new win.MouseEvent("contextmenu", {
++      bubbles: true,
++      cancelable: true,
++      composed: true,
++      button: 2,
++      clientX: press.x,
++      clientY: press.y,
++      screenX: press.screenX,
++      screenY: press.screenY,
++    });
++    win.gURLBar.inputField.dispatchEvent(this.menuEvent);
++    this.menuEvent = null;
++  }
++
++  selectAll() {
++    let { gURLBar } = this.win;
++    gURLBar.focus();
++    gURLBar.select();
++  }
++
++  cancel() {
++    if (this.press) {
++      this.win.clearTimeout(this.press.timer);
++      this.press = null;
++    }
++  }
++}
++
++/**
 + * Swiping the address bar sideways. The page follows the finger, with a picture
 + * of the neighbouring tab next to it.
 + */
@@ -20655,6 +20807,7 @@ index 0000000000000000000000000000000000000000..6377e21ead0ea4bea16c304a10cded52
 +    if (lazy.PhoneLayout.isActive() && win.toolbar.visible) {
 +      PhoneBack.init(win);
 +      PhonePreviews.init(win);
++      new AddressBarTap(win);
 +      new AddressBarSwipe(win);
 +    }
 +  },
@@ -21401,10 +21554,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6e3096325a57c29123d0880e3063425d5a213b0
+index 0000000000000000000000000000000000000000..446300ce7f4bd1cce8a279f97f4ce487c2372930
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1341 @@
+@@ -0,0 +1,1346 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -21661,6 +21814,11 @@ index 0000000000000000000000000000000000000000..f6e3096325a57c29123d0880e3063425
 +/* The content context menu is a sheet above the toolbox with a header for the
 + * target's URL, tall rows, and only the items that make sense on a phone. */
 +@media -moz-pref("browser.window.phone-layout") {
++  /* The menu of text fields: only what can be used now. */
++  #textbox-contextmenu > :is(menuitem[disabled], menuseparator) {
++    display: none;
++  }
++
 +  #contentAreaContextMenu {
 +    max-height: 75vh;
 +

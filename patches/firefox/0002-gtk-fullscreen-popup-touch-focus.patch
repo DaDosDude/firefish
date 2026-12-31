@@ -11,7 +11,7 @@ index caf62b90e5ef4493da4e3475678418d129c1de25..bbc034fe48a0d0b420e9b660cb325db6
  using namespace mozilla;
  using namespace mozilla::widget;
 diff --git a/widget/gtk/IMContextWrapper.cpp b/widget/gtk/IMContextWrapper.cpp
-index 59fb04890d8cb335dc340c0d81b66e43b85aefed..cfdab0800409923f5eb84a877a2c208f78c813d2 100644
+index 59fb04890d8cb335dc340c0d81b66e43b85aefed..2233d0ae7ec6ae6fd5f5b444c2f5e95a5d666ae4 100644
 --- a/widget/gtk/IMContextWrapper.cpp
 +++ b/widget/gtk/IMContextWrapper.cpp
 @@ -1534,6 +1534,14 @@ void IMContextWrapper::SetInputContext(nsWindow* aCaller,
@@ -29,6 +29,39 @@ index 59fb04890d8cb335dc340c0d81b66e43b85aefed..cfdab0800409923f5eb84a877a2c208f
      return;
    }
  
+@@ -1614,6 +1622,10 @@ void IMContextWrapper::SetInputPurposeAndInputHints() {
+     hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
+   } else if (mInputContext.mAutocapitalize.EqualsLiteral("words")) {
+     hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
++  } else if (mInputContext.mAutocapitalize.EqualsLiteral("none") ||
++             mInputContext.mAutocapitalize.EqualsLiteral("off") ||
++             mInputContext.mHTMLInputMode.EqualsLiteral("mozAwesomebar")) {
++    hints |= GTK_INPUT_HINT_LOWERCASE;
+   }
+ 
+   g_object_set(currentContext, "input-hints", hints, nullptr);
+@@ -2074,6 +2086,21 @@ gboolean IMContextWrapper::OnRetrieveSurroundingNative(GtkIMContext* aContext) {
+   NS_ConvertUTF16toUTF8 utf8Str(nsDependentSubstring(uniStr, 0, cursorPos));
+   uint32_t cursorPosInUTF8 = utf8Str.Length();
+   AppendUTF16toUTF8(nsDependentSubstring(uniStr, cursorPos), utf8Str);
++  // GTK 3 can't tell the IM module about the selection.  Without it, an
++  // on-screen keyboard takes the last selected word for the one being typed
++  // and unselects everything (see maliit-im/im-maliit.c).
++  uint32_t selectedBytes = 0;
++  if (!EditorHasCompositionString() && mContentSelection.isSome() &&
++      mContentSelection->HasRange()) {
++    const uint32_t length = std::min<uint32_t>(
++        mContentSelection->OffsetAndDataRef().Length(),
++        uniStr.Length() - cursorPos);
++    selectedBytes =
++        NS_ConvertUTF16toUTF8(Substring(uniStr, cursorPos, length)).Length();
++  }
++  g_object_set_data(G_OBJECT(gdk_display_get_default()),
++                    "firefish-selection-bytes",
++                    GINT_TO_POINTER(static_cast<gint>(selectedBytes)));
+   gtk_im_context_set_surrounding(aContext, utf8Str.get(), utf8Str.Length(),
+                                  cursorPosInUTF8);
+   mRetrieveSurroundingSignalReceived = true;
 diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
 index 375d8f97d6297a2ec537a8c06dbd17024d658739..6447faeebdd90c5fb666f294f59117354342ae16 100644
 --- a/widget/gtk/moz.build

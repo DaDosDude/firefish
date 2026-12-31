@@ -90,6 +90,7 @@ typedef struct _MaliitIMContext {
 
   gchar *surrounding;
   gint surrounding_cursor; /* byte index */
+  gint selection;          /* bytes selected from there on */
 
   /* The field's text around the caret without the preedit, as our own changes left it: Gecko's copy
      lags behind. NULL when unknown. Used while composing and until Gecko agrees (or base_until). */
@@ -314,7 +315,7 @@ static void base_ensure(MaliitIMContext *self) {
   if (!ret || !self->surrounding || self->base_before) return;
   gint idx = CLAMP(self->surrounding_cursor, 0, (gint)strlen(self->surrounding));
   self->base_before = g_strndup(self->surrounding, idx);
-  self->base_after = g_strdup(self->surrounding + idx);
+  self->base_after = g_strdup(self->surrounding + idx + self->selection); /* typing replaces it */
 }
 
 /* `length` characters from `start` (relative to the caret) go, `text` comes at the caret. */
@@ -345,6 +346,15 @@ static gboolean base_in_use(MaliitIMContext *self) {
   if (!self->base_before) return FALSE;
   if (self->preedit && *self->preedit) return TRUE;
   gsize n = strlen(self->base_before);
+  if (self->selection && self->surrounding) {
+    gchar *all = g_strconcat(self->base_before, self->base_after, NULL);
+    gboolean same_text = !strcmp(all, self->surrounding);
+    g_free(all);
+    if (same_text) { /* selected after our change; otherwise it is the one our change replaced */
+      base_drop(self);
+      return FALSE;
+    }
+  }
   gboolean agrees = self->surrounding && self->surrounding_cursor == (gint)n &&
                     !strncmp(self->surrounding, self->base_before, n) &&
                     !strcmp(self->surrounding + n, self->base_after);
@@ -352,6 +362,10 @@ static gboolean base_in_use(MaliitIMContext *self) {
   base_drop(self);
   return FALSE;
 }
+
+/* GTK 3 has no way to hand over the selection with the surrounding text: Firefish leaves its length
+   here (IMContextWrapper::OnRetrieveSurroundingNative). */
+#define SELECTION_KEY "firefish-selection-bytes"
 
 static GVariant *build_state(MaliitIMContext *self, gboolean focus_state) {
   GVariantBuilder b;
@@ -414,18 +428,21 @@ static GVariant *build_state(MaliitIMContext *self, gboolean focus_state) {
     const gchar *text = own ? own : self->surrounding ? self->surrounding : "";
     gint idx = own ? (gint)strlen(self->base_before)
                    : CLAMP(self->surrounding_cursor, 0, (gint)strlen(text));
-    gint cursor = (gint)utf8_to_utf16_offset(text, idx);
+    /* As Qt's editors do: the caret is at the end of the selection. */
+    gint selection = own ? 0 : CLAMP(self->selection, 0, (gint)strlen(text) - idx);
+    gint anchor = (gint)utf8_to_utf16_offset(text, idx);
+    gint cursor = (gint)utf8_to_utf16_offset(text, idx + selection);
 
     g_variant_builder_add(&b, "{sv}", "surroundingText", g_variant_new_string(text));
     g_variant_builder_add(&b, "{sv}", "cursorPosition", g_variant_new_int32(cursor));
-    g_variant_builder_add(&b, "{sv}", "anchorPosition", g_variant_new_int32(cursor));
+    g_variant_builder_add(&b, "{sv}", "anchorPosition", g_variant_new_int32(anchor));
     g_variant_builder_add(&b, "{sv}", "contentType", g_variant_new_int32(content));
     g_variant_builder_add(&b, "{sv}", "autocapitalizationEnabled", g_variant_new_boolean(autocap));
     g_variant_builder_add(&b, "{sv}", "hiddenText", g_variant_new_boolean(hidden));
     g_variant_builder_add(&b, "{sv}", "predictionEnabled", g_variant_new_boolean(predict));
     g_variant_builder_add(&b, "{sv}", "maliit-inputmethod-hints", g_variant_new_int32((gint)qt_hints));
     g_variant_builder_add(&b, "{sv}", "enterKeyType", g_variant_new_int32(0));
-    g_variant_builder_add(&b, "{sv}", "hasSelection", g_variant_new_boolean(FALSE));
+    g_variant_builder_add(&b, "{sv}", "hasSelection", g_variant_new_boolean(selection > 0));
     g_variant_builder_add(&b, "{sv}", "toolbarId", g_variant_new_int32(0));
     g_free(own);
   }
@@ -1018,6 +1035,7 @@ static void maliit_focus_out(GtkIMContext *ctx) {
   MaliitIMContext *self = MALIIT_IM_CONTEXT(ctx);
   dbg("focus_out %p", (void *)self);
   self->focused = FALSE;
+  self->selection = 0;
   base_drop(self);
   if (self->push_id) {
     g_source_remove(self->push_id);
@@ -1063,6 +1081,9 @@ static void maliit_reset(GtkIMContext *ctx) {
     g_signal_emit_by_name(self, "preedit-end");
     g_free(pending);
   }
+  /* The caret moved or something was selected: the server must not work from the old state. */
+  if (C.focus == self) schedule_settled_push();
+  schedule_push(self);
   /* not from inside Gecko's reset: the held calls call back into it */
   if (caused_by_key) g_idle_add(barrier_end_idle, NULL);
 }
@@ -1078,6 +1099,8 @@ static void maliit_set_surrounding(GtkIMContext *ctx, const gchar *text, gint le
   g_free(self->surrounding);
   self->surrounding = len < 0 ? g_strdup(text) : g_strndup(text, len);
   self->surrounding_cursor = cursor_index;
+  gint selected = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(gdk_display_get_default()), SELECTION_KEY));
+  self->selection = CLAMP(selected, 0, (gint)strlen(self->surrounding) - cursor_index);
 }
 
 static gboolean maliit_get_surrounding(GtkIMContext *ctx, gchar **text, gint *cursor_index) {
