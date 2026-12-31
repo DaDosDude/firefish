@@ -91,6 +91,11 @@ typedef struct _MaliitIMContext {
   gchar *surrounding;
   gint surrounding_cursor; /* byte index */
 
+  /* The field's text around the caret without the preedit, as our own changes left it: Gecko's copy
+     lags behind. NULL when unknown. Used while composing and until Gecko agrees (or base_until). */
+  gchar *base_before, *base_after;
+  gint64 base_until;
+
   guint push_id;
 } MaliitIMContext;
 
@@ -129,6 +134,12 @@ static struct {
    queue and Gecko's selection cache updates later still, so calls arriving behind a key are held
    until Gecko reacted to the key's selection change by resetting the context (or a timeout). */
 #define KEY_BARRIER_MS 300
+#define REOPEN_RETRY_MS 10
+/* The first ones fall within the keyboard's 80 ms key repeat. */
+#define SETTLE_FIRST_MS 20
+#define SETTLE_LAST_MS 320
+/* How long our own idea of the text beats a different one from Gecko. */
+#define BASE_TRUST_MS 500
 
 typedef struct {
   gchar *method;
@@ -139,6 +150,7 @@ static struct {
   gboolean active;
   guint timer_id;
   GQueue held;
+  gint64 deadline; /* how long a reopened word may wait for the field to show the key's result */
 } B;
 
 static FILE *log_file;
@@ -285,6 +297,62 @@ static void cancel_hide(void) {
 
 /* ---------- widget state ---------- */
 
+static void base_drop(MaliitIMContext *self) {
+  g_clear_pointer(&self->base_before, g_free);
+  g_clear_pointer(&self->base_after, g_free);
+}
+
+static void base_touch(MaliitIMContext *self) {
+  self->base_until = g_get_monotonic_time() + BASE_TRUST_MS * 1000;
+}
+
+/* Starts from what Gecko says now, unless our own idea is still in use. */
+static void base_ensure(MaliitIMContext *self) {
+  if (self->base_before) return;
+  gboolean ret = FALSE;
+  g_signal_emit_by_name(self, "retrieve-surrounding", &ret);
+  if (!ret || !self->surrounding || self->base_before) return;
+  gint idx = CLAMP(self->surrounding_cursor, 0, (gint)strlen(self->surrounding));
+  self->base_before = g_strndup(self->surrounding, idx);
+  self->base_after = g_strdup(self->surrounding + idx);
+}
+
+/* `length` characters from `start` (relative to the caret) go, `text` comes at the caret. */
+static void base_edit(MaliitIMContext *self, gint start, gint length, const gchar *text) {
+  if (!self->base_before) return;
+  if (length > 0) {
+    glong n = g_utf8_strlen(self->base_before, -1);
+    glong after = start + length; /* characters to remove after the caret */
+    if (start > 0 || after < 0 || -start > n || after > g_utf8_strlen(self->base_after, -1)) {
+      base_drop(self);
+      return;
+    }
+    *g_utf8_offset_to_pointer(self->base_before, n + start) = '\0';
+    gchar *rest = g_strdup(g_utf8_offset_to_pointer(self->base_after, after));
+    g_free(self->base_after);
+    self->base_after = rest;
+  }
+  if (text && *text) {
+    gchar *joined = g_strconcat(self->base_before, text, NULL);
+    g_free(self->base_before);
+    self->base_before = joined;
+  }
+  base_touch(self);
+}
+
+/* Whether to tell the server our own idea of the text rather than Gecko's. */
+static gboolean base_in_use(MaliitIMContext *self) {
+  if (!self->base_before) return FALSE;
+  if (self->preedit && *self->preedit) return TRUE;
+  gsize n = strlen(self->base_before);
+  gboolean agrees = self->surrounding && self->surrounding_cursor == (gint)n &&
+                    !strncmp(self->surrounding, self->base_before, n) &&
+                    !strcmp(self->surrounding + n, self->base_after);
+  if (!agrees && g_get_monotonic_time() < self->base_until) return TRUE;
+  base_drop(self);
+  return FALSE;
+}
+
 static GVariant *build_state(MaliitIMContext *self, gboolean focus_state) {
   GVariantBuilder b;
   g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
@@ -341,8 +409,11 @@ static GVariant *build_state(MaliitIMContext *self, gboolean focus_state) {
       qt_hints |= QT_IMH_NO_PREDICTIVE_TEXT;
     }
 
-    const gchar *text = self->surrounding ? self->surrounding : "";
-    gint idx = CLAMP(self->surrounding_cursor, 0, (gint)strlen(text));
+    gchar *own = NULL;
+    if (base_in_use(self)) own = g_strconcat(self->base_before, self->base_after, NULL);
+    const gchar *text = own ? own : self->surrounding ? self->surrounding : "";
+    gint idx = own ? (gint)strlen(self->base_before)
+                   : CLAMP(self->surrounding_cursor, 0, (gint)strlen(text));
     gint cursor = (gint)utf8_to_utf16_offset(text, idx);
 
     g_variant_builder_add(&b, "{sv}", "surroundingText", g_variant_new_string(text));
@@ -356,6 +427,7 @@ static GVariant *build_state(MaliitIMContext *self, gboolean focus_state) {
     g_variant_builder_add(&b, "{sv}", "enterKeyType", g_variant_new_int32(0));
     g_variant_builder_add(&b, "{sv}", "hasSelection", g_variant_new_boolean(FALSE));
     g_variant_builder_add(&b, "{sv}", "toolbarId", g_variant_new_int32(0));
+    g_free(own);
   }
   return g_variant_builder_end(&b);
 }
@@ -384,6 +456,24 @@ static gboolean push_idle(gpointer data) {
 
 static void schedule_push(MaliitIMContext *self) {
   if (C.focus == self && !self->push_id) self->push_id = g_idle_add(push_idle, self);
+}
+
+/* Gecko's copy of the field catches up a moment after a commit, key or ended preedit. Look again a
+   few times (an unchanged state is not sent), or the server keeps working from outdated text. */
+static guint settle_id, settle_delay;
+static gboolean settle_cb(gpointer d) {
+  settle_id = 0;
+  if (!C.focus) return G_SOURCE_REMOVE;
+  schedule_push(C.focus);
+  settle_delay *= 2;
+  if (settle_delay <= SETTLE_LAST_MS) settle_id = g_timeout_add(settle_delay, settle_cb, NULL);
+  return G_SOURCE_REMOVE;
+}
+
+static void schedule_settled_push(void) {
+  if (settle_id) g_source_remove(settle_id);
+  settle_delay = SETTLE_FIRST_MS;
+  settle_id = g_timeout_add(settle_delay, settle_cb, NULL);
 }
 
 static void server_show(MaliitIMContext *self) {
@@ -500,13 +590,18 @@ static void activate_focus(void) {
 static void ctx_set_preedit(MaliitIMContext *self, const gchar *text, gint cursor) {
   gboolean had = self->preedit && *self->preedit;
   gboolean has = text && *text;
+  if (!had && has) base_ensure(self);
+  if (had) base_touch(self);
   dbg("preedit '%s' cursor=%d (had=%d)", text ? text : "", cursor, had);
   g_free(self->preedit);
   self->preedit = g_strdup(text ? text : "");
   self->preedit_cursor = cursor;
   if (!had && has) g_signal_emit_by_name(self, "preedit-start");
   if (had || has) g_signal_emit_by_name(self, "preedit-changed");
-  if (had && !has) g_signal_emit_by_name(self, "preedit-end");
+  if (had && !has) {
+    g_signal_emit_by_name(self, "preedit-end");
+    schedule_settled_push();
+  }
 }
 
 static void start_key_barrier(void);
@@ -522,11 +617,13 @@ static gboolean ctx_replace_surrounding(MaliitIMContext *self, gint start, gint 
 /* The server's idea of the text is out of date: make it fetch ours again. */
 static void resync_server(MaliitIMContext *self) {
   g_clear_pointer(&C.last_state, g_variant_unref);
+  base_drop(self);
   schedule_push(self);
 }
 
 static void ctx_commit(MaliitIMContext *self, const gchar *text, gint repl_start, gint repl_len) {
   gboolean had = self->preedit && *self->preedit;
+  base_ensure(self);
   if (had) {
     g_free(self->preedit);
     self->preedit = g_strdup("");
@@ -534,6 +631,7 @@ static void ctx_commit(MaliitIMContext *self, const gchar *text, gint repl_start
   }
   gboolean replaced = ctx_replace_surrounding(self, repl_start, repl_len);
   if (replaced) {
+    base_edit(self, repl_start, repl_len, text);
     if (text && *text) g_signal_emit_by_name(self, "commit", text);
   } else {
     resync_server(self);
@@ -543,6 +641,7 @@ static void ctx_commit(MaliitIMContext *self, const gchar *text, gint repl_start
     g_signal_emit_by_name(self, "preedit-end");
   }
   schedule_push(self);
+  schedule_settled_push();
 }
 
 static void apply_server_call(const gchar *method, GVariant *params);
@@ -584,7 +683,9 @@ static void end_key_barrier(void) {
   if (B.timer_id) g_source_remove(B.timer_id);
   B.timer_id = 0;
   HeldCall *h;
-  while (!B.active && (h = g_queue_pop_head(&B.held))) {
+  /* Keys may follow a key at once, as in handle_method. */
+  while ((h = g_queue_peek_head(&B.held)) && (!B.active || !strcmp(h->method, "keyEvent"))) {
+    g_queue_pop_head(&B.held);
     dbg("applying held %s", h->method);
     apply_server_call(h->method, h->params);
     held_call_free(h);
@@ -603,8 +704,17 @@ static void handle_key_event(MaliitIMContext *self, gint type, gint key, gint mo
     return;
   }
   if (!sym) return;
+  if (press) {
+    if (sym == GDK_KEY_BackSpace && !mods && self->base_before && *self->base_before)
+      base_edit(self, -1, 1, NULL);
+    else
+      base_drop(self);
+  }
   send_fake_key(self->client_window, sym, qt_mods_to_gdk(mods), press);
+  if (!press) return; /* changes no text: nothing to wait for */
   start_key_barrier();
+  B.deadline = g_get_monotonic_time() + KEY_BARRIER_MS * 1000;
+  schedule_settled_push();
 }
 
 /* A reopened word is replaced by itself; if the text before the caret differs, the server worked
@@ -635,7 +745,21 @@ static void apply_server_call(const gchar *method, GVariant *params) {
     gint rs, rl, cp;
     g_variant_get(params, "(&s@a(iii)iii)", &s, NULL, &rs, &rl, &cp);
     if (f && !C.pending_resets) {
-      if (reopen_matches(f, s, rs, rl) && ctx_replace_surrounding(f, rs, rl)) {
+      gboolean matches = reopen_matches(f, s, rs, rl);
+      if (!matches && g_get_monotonic_time() < B.deadline) {
+        /* Gecko has not told us the result of the key before it yet. */
+        HeldCall *h = g_new0(HeldCall, 1);
+        h->method = g_strdup(method);
+        h->params = g_variant_ref(params);
+        g_queue_push_head(&B.held, h);
+        B.active = TRUE;
+        if (B.timer_id) g_source_remove(B.timer_id);
+        B.timer_id = g_timeout_add(REOPEN_RETRY_MS, barrier_timeout, NULL);
+        return;
+      }
+      if (matches) base_ensure(f);
+      if (matches && ctx_replace_surrounding(f, rs, rl)) {
+        base_edit(f, rs, rl, NULL);
         glong len = g_utf8_strlen(s, -1);
         ctx_set_preedit(f, s, cp >= 0 && cp <= len ? cp : (gint)len);
       } else {
@@ -894,6 +1018,7 @@ static void maliit_focus_out(GtkIMContext *ctx) {
   MaliitIMContext *self = MALIIT_IM_CONTEXT(ctx);
   dbg("focus_out %p", (void *)self);
   self->focused = FALSE;
+  base_drop(self);
   if (self->push_id) {
     g_source_remove(self->push_id);
     self->push_id = 0;
@@ -919,14 +1044,17 @@ static void maliit_reset(GtkIMContext *ctx) {
   if (self->preedit && *self->preedit) {
     pending = self->preedit;
     self->preedit = g_strdup("");
+    base_drop(self);
     self->preedit_cursor = 0;
   }
   /* Gecko resets the context when our synthesized key moved the selection; the server's state
      (e.g. the word it just reopened as preedit) must survive that. */
   gboolean caused_by_key = B.active && !pending;
-  if (C.focus == self && C.conn && !caused_by_key) {
-    if (pending) C.pending_resets++;
-    server_call("reset", NULL, pending ? reset_done : NULL);
+  /* Without a preedit there is nothing for the server to drop, and a reset stops its key repeat:
+     holding Backspace would end at every word. It learns of cursor moves from the widget state. */
+  if (C.focus == self && C.conn && pending) {
+    C.pending_resets++;
+    server_call("reset", NULL, reset_done);
   }
   if (pending) {
     /* Keep what the user typed, as Qt's QInputMethod::commit() does. */
@@ -967,6 +1095,7 @@ static void maliit_finalize(GObject *obj) {
   if (self->push_id) g_source_remove(self->push_id);
   if (C.focus == self) C.focus = NULL;
   g_clear_object(&self->client_window);
+  base_drop(self);
   g_free(self->preedit);
   g_free(self->surrounding);
   G_OBJECT_CLASS(maliit_im_context_parent_class)->finalize(obj);

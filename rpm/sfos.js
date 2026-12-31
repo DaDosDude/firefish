@@ -74,3 +74,7 @@ pref("network.dns.index-large-hosts-file", true);
 
 // No spell checking in text fields, as on Android: the keyboard does that.
 pref("layout.spellcheckDefault", 0);
+
+// The keyboard keeps the word being typed as a composition: suggest while it is typed too,
+// not only after a space or period.
+pref("browser.urlbar.keepPanelOpenDuringImeComposition", true);
