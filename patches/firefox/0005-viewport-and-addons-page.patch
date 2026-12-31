@@ -16,6 +16,26 @@ index 0e2f89ffd00e02f8761e4a2d982edb509e88b9b1..8f9ce8f4c8e72539e9fcbb82b97eb01f
      if (inRDM && bc->ForceDesktopViewport()) {
        // We ignore meta viewport when devtools tells us to force desktop
        // viewport on RDM.
+diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
+index a1f3b1b7e84472d02a7426b4b5fc85b183c1908f..fdf523a7cf8fa51ff49c32d14f77d7032f404f52 100644
+--- a/dom/base/nsContentUtils.cpp
++++ b/dom/base/nsContentUtils.cpp
+@@ -1276,6 +1276,15 @@ nsresult nsContentUtils::Init() {
+ 
+   if (!InitializeEventTable()) return NS_ERROR_FAILURE;
+ 
++  // The table is otherwise filled in on the first TouchEvent::PrefEnabled()
++  // call. A touch listener added before that (the phone layout's actors do so)
++  // files the event name as a user defined one, which is dropped from the
++  // table later on. Touch listeners on the root are then no longer passive by
++  // default, and pages can block scrolling by accident.
++  if (StaticPrefs::dom_w3c_touch_events_enabled() == 1) {
++    InitializeTouchEventTable();
++  }
++
+   sBlockedScriptRunners = new AutoTArray<nsCOMPtr<nsIRunnable>, 8>;
+ 
+ #ifndef RELEASE_OR_BETA
 diff --git a/toolkit/mozapps/extensions/content/aboutaddons-phone.css b/toolkit/mozapps/extensions/content/aboutaddons-phone.css
 new file mode 100644
 index 0000000000000000000000000000000000000000..45b55d5d1be3a7ba3bd021185439715c6385d0ec
