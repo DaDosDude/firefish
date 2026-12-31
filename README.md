@@ -29,7 +29,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - Address bar on top; swipe it to go to the next tab
 - Swipe to go back and forward, pull down to refresh
 - Long press on links and pictures for their menu
-- Add-ons, like uBlock Origin
+- Extensions (add-ons) from addons.mozilla.org, like uBlock Origin
 - Dark mode for the app and for websites, on by default
 - Fast with a big ad blocking hosts file
 
