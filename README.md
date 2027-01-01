@@ -30,6 +30,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - The address bar makes room while you scroll down, and shows how far a page is with loading
 - Swipe to go back and forward, pull down to refresh
 - Long press on links and pictures for their menu
+- Select text with a long press or a double tap and adjust it, with a small menu to copy, paste and search
 - Extensions (add-ons) from addons.mozilla.org, like uBlock Origin
 - Dark mode for the app and for websites, on by default
 - Fast with a big ad blocking hosts file
@@ -40,7 +41,9 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - Swiping back in a tab opened from a link closes it and returns to where you were
 
 **Pages of its own**
-- Menu, bookmarks and downloads laid out like on Android
+- Menu, bookmarks, downloads, passwords and settings laid out like on Android
+- Search in the settings
+- Own display size and text size, or the ones of Sailfish OS
 - Downloaded files open in the app for their type
 
 **Sailfish OS**
@@ -55,14 +58,15 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - An update closes Firefish if it is open. Your tabs are back when you open it again.
 - Installing Firefish switches on rotation for all Linux apps. Sailfish OS has that setting but doesn't show it.
   Restart the phone once after the first installation, or Firefish stays in portrait.
-- The place of the address bar, and whether it hides while you scroll, are in Settings > Appearance.
+- The place of the address bar, and whether it hides while you scroll, are in Settings > Customize.
+  So are the display size, the text size and a button for extensions.
 - Black window or a crash at the start: add `user_pref("gfx.webrender.software", true);` to `user.js` in the `profile`
   folder (see Privacy) to switch the GPU off, and please report it.
 
 ## Privacy
 
 - Firefish adds no tracking or services of its own. What Firefox itself sends to Mozilla can be changed in Settings, under
-  Privacy & Security.
+  More privacy settings.
 - Your profile, with tabs, history and passwords, is in `~/.config/io.github.dadosdude/firefish`. It stays there when you
   uninstall the app.
 - The log is `~/.cache/io.github.dadosdude/firefish/firefish.log`. It can contain addresses of pages you opened, so check

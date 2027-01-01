@@ -1,4 +1,5 @@
 // Sailfish OS phone defaults: ~397 dpi panel (1032x2272), scale 1 in the compositor.
+// PhoneScale.sys.mjs sets it for the phone that it runs on; 2.4 is for the Jolla Phone.
 pref("layout.css.devPixelsPerPx", "2.4");
 pref("browser.uidensity", 2);
 pref("dom.w3c_touch_events.enabled", 1);
@@ -83,3 +84,31 @@ pref("browser.urlbar.keepPanelOpenDuringImeComposition", true);
 pref("browser.urlbar.suggest.trending", false);
 // Buttons for the Tab key.
 pref("browser.urlbar.suggest.quickactions", false);
+
+// Selecting text by touch: a long press in an empty field offers to paste, and the handles stay when a page
+// changes the selection.
+pref("layout.accessiblecaret.caret_shown_when_long_tapping_on_empty_content", true);
+pref("layout.accessiblecaret.script_change_update_mode", 1);
+
+// The font of the app. This one comes with Sailfish OS and is as wide as the one of Android; the default, DejaVu Sans,
+// is much wider.
+pref("ui.font.caption", "Liberation Sans");
+pref("ui.font.caption.size", "15");
+pref("ui.font.icon", "Liberation Sans");
+pref("ui.font.icon.size", "15");
+pref("ui.font.menu", "Liberation Sans");
+pref("ui.font.menu.size", "15");
+pref("ui.font.message-box", "Liberation Sans");
+pref("ui.font.message-box.size", "15");
+pref("ui.font.small-caption", "Liberation Sans");
+pref("ui.font.small-caption.size", "15");
+pref("ui.font.status-bar", "Liberation Sans");
+pref("ui.font.status-bar.size", "15");
+pref("ui.font.-moz-pull-down-menu", "Liberation Sans");
+pref("ui.font.-moz-pull-down-menu.size", "15");
+pref("ui.font.-moz-button", "Liberation Sans");
+pref("ui.font.-moz-button.size", "15");
+pref("ui.font.-moz-list", "Liberation Sans");
+pref("ui.font.-moz-list.size", "15");
+pref("ui.font.-moz-field", "Liberation Sans");
+pref("ui.font.-moz-field.size", "15");

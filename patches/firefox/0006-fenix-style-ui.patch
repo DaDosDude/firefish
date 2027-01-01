@@ -1,18 +1,20 @@
 diff --git a/browser/actors/ContextMenuChild.sys.mjs b/browser/actors/ContextMenuChild.sys.mjs
-index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4edbef550e 100644
+index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44c2268497 100644
 --- a/browser/actors/ContextMenuChild.sys.mjs
 +++ b/browser/actors/ContextMenuChild.sys.mjs
-@@ -17,6 +17,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
+@@ -17,6 +17,11 @@ ChromeUtils.defineESModuleGetters(lazy, {
  
  let contextMenus = new WeakMap();
  
 +// Time for the touch carets to select the word before the sheet is built.
 +const LONGPRESS_SELECTION_DELAY_MS = 100;
++// Before the long press of a page, which is usually after 500 ms.
++const LONGPRESS_TEXT_MS = 400;
 +
  export class ContextMenuChild extends JSWindowActorChild {
    // PUBLIC
    constructor() {
-@@ -159,6 +162,17 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -159,6 +164,17 @@ export class ContextMenuChild extends JSWindowActorChild {
          });
        }
  
@@ -30,7 +32,7 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
        case "ContextMenu:ToggleRevealPassword": {
          let target = lazy.ContentDOMReference.resolve(
            message.data.targetIdentifier
-@@ -545,7 +559,152 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -545,7 +561,199 @@ export class ContextMenuChild extends JSWindowActorChild {
      return false;
    }
  
@@ -65,13 +67,16 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
 +        this.longPress = {
 +          el,
 +          sheet,
++          pointerId: touch.identifier,
 +          x: touch.clientX,
 +          y: touch.clientY,
 +          screenX: touch.screenX,
 +          screenY: touch.screenY,
 +          timer: this.contentWindow.setTimeout(
 +            () => this.fireLongPress(),
-+            Services.prefs.getIntPref("ui.click_hold_context_menus.delay", 500)
++            sheet
++              ? Services.prefs.getIntPref("ui.click_hold_context_menus.delay", 500)
++              : LONGPRESS_TEXT_MS
 +          ),
 +        };
 +        break;
@@ -118,6 +123,7 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
 +    }
 +    this.longPressFired = true;
 +    this.longPressFiredAt = Date.now();
++    this.longPressSheet = lp.sheet;
 +    let win = lp.el.documentGlobal;
 +    if (lp.sheet) {
 +      this.dispatchLongPressContextMenu(lp);
@@ -132,16 +138,59 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
 +      { inputSource: MouseEvent.MOZ_SOURCE_TOUCH },
 +      { toWindow: true, isWidgetEventSynthesized: true }
 +    );
++    if (this.offerSelection()) {
++      this.endTouchForPage(lp);
++      return;
++    }
 +    this.contentWindow.setTimeout(() => {
-+      if (lp.el.isConnected) {
++      if (!lp.el.isConnected) {
++        return;
++      }
++      if (this.offerSelection()) {
++        this.endTouchForPage(lp);
++      } else {
 +        this.dispatchLongPressContextMenu(lp);
 +      }
 +    }, LONGPRESS_SELECTION_DELAY_MS);
 +  }
 +
++  // Whether the current or last long press is one on text.
++  get ownsLongPress() {
++    return this.longPress
++      ? !this.longPress.sheet
++      : Date.now() - (this.longPressFiredAt ?? -1e9) < 1500 &&
++          !this.longPressSheet;
++  }
++
++  // Pages can have their own menu for a long press, with a timer that starts at
++  // the touch. It would cover the selection, so for them the touch ends here.
++  endTouchForPage(lp) {
++    let win = lp.el.documentGlobal;
++    let init = { bubbles: true, composed: true, cancelable: false };
++    lp.el.dispatchEvent(
++      new win.PointerEvent("pointercancel", {
++        ...init,
++        pointerId: lp.pointerId,
++        pointerType: "touch",
++        isPrimary: true,
++      })
++    );
++    lp.el.dispatchEvent(new win.TouchEvent("touchcancel", init));
++  }
++
++  // For text there is a small bar next to the selection instead of the menu,
++  // which would hide the handles (PhoneSelectionChild.sys.mjs).
++  offerSelection() {
++    try {
++      return this.manager.getActor("PhoneSelection").offer();
++    } catch (e) {
++      return false;
++    }
++  }
++
 +  dispatchLongPressContextMenu(lp) {
 +    let win = lp.el.documentGlobal;
-+    this.synthesizingLongPress = true;
++    this.synthesizingLongPress = lp.sheet ? "sheet" : "text";
 +    try {
 +      lp.el.dispatchEvent(
 +        new win.MouseEvent("contextmenu", {
@@ -157,7 +206,7 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
 +        })
 +      );
 +    } finally {
-+      this.synthesizingLongPress = false;
++      this.synthesizingLongPress = null;
 +    }
 +  }
 +
@@ -183,6 +232,18 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..5bc017a8564b626ec26190ffc8f47f4e
      contextMenus.set(this.browsingContext, this);
  
      let defaultPrevented = aEvent.defaultPrevented;
+@@ -563,6 +771,11 @@ export class ContextMenuChild extends JSWindowActorChild {
+       return;
+     }
+ 
++    if (this.synthesizingLongPress == "text" && this.offerSelection()) {
++      aEvent.stopPropagation();
++      return;
++    }
++
+     let doc = aEvent.composedTarget.ownerDocument;
+     if (!doc && Cu.isInAutomation) {
+       // doc has been observed to be null for many years, causing intermittent
 diff --git a/browser/actors/ContextMenuParent.sys.mjs b/browser/actors/ContextMenuParent.sys.mjs
 index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f9867babc61 100644
 --- a/browser/actors/ContextMenuParent.sys.mjs
@@ -220,10 +281,10 @@ index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f98
  }
 diff --git a/browser/actors/PhoneScrollChild.sys.mjs b/browser/actors/PhoneScrollChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7735d0833c14a3a9b3364bf6f839281e7885093d
+index 0000000000000000000000000000000000000000..be057613001d9916ad76183a31b04cbcd61be285
 --- /dev/null
 +++ b/browser/actors/PhoneScrollChild.sys.mjs
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,399 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -245,6 +306,21 @@ index 0000000000000000000000000000000000000000..7735d0833c14a3a9b3364bf6f839281e
 +const FLICK_MIN = 50;
 +// Many pages are a few pixels too wide by accident.
 +const EDGE_TOLERANCE = 16;
++// Going back in a page that changes itself. It is done when nothing happened
++// for a while (ms), after a change of this many elements or when it has all that
++// it asked for. Some pages never rest, so there is a limit after that change, and
++// one for everything.
++const HISTORY_QUIET = 120;
++const HISTORY_CHANGE = 20;
++const HISTORY_REST_MAX = 1500;
++const HISTORY_MAX = 6000;
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  clearInterval: "resource://gre/modules/Timer.sys.mjs",
++  setInterval: "resource://gre/modules/Timer.sys.mjs",
++});
 +
 +/**
 + * Reports the direction of the scrolling of the top-level document of a tab
@@ -300,6 +376,94 @@ index 0000000000000000000000000000000000000000..7735d0833c14a3a9b3364bf6f839281e
 +    } else if (this._ref - y >= SCROLL_THRESHOLD) {
 +      this._emit("up");
 +    }
++  }
++
++  receiveMessage(message) {
++    return message.name == "PhoneScroll:HistoryDone"
++      ? this._historyDone()
++      : undefined;
++  }
++
++  // What scripts of the page are fetching now.
++  _requests() {
++    let { loadGroup } = this.docShell.QueryInterface(Ci.nsIDocumentLoader);
++    return [...loadGroup.requests].filter(request => {
++      let type =
++        request instanceof Ci.nsIChannel &&
++        request.loadInfo?.externalContentPolicyType;
++      return (
++        type == Ci.nsIContentPolicy.TYPE_FETCH ||
++        type == Ci.nsIContentPolicy.TYPE_XMLHTTPREQUEST
++      );
++    });
++  }
++
++  // Resolves when the page has changed itself after going back or forward.
++  _historyDone() {
++    let win = this.contentWindow;
++    let doc = this.document;
++    // Like a connection that waits for news.
++    let old = new Set(this._requests());
++    let start = Date.now();
++    let active = 0;
++    let fetching = 0;
++    let changed = 0;
++    let changedAt = 0;
++
++    let onPopState = () => {
++      active = Date.now();
++    };
++    let observer = new win.MutationObserver(records => {
++      for (let { addedNodes } of records) {
++        for (let node of addedNodes) {
++          if (node.nodeType == node.ELEMENT_NODE) {
++            active = Date.now();
++            if (changed < HISTORY_CHANGE) {
++              changed += 1 + node.getElementsByTagName("*").length;
++              changedAt = active;
++            }
++          }
++        }
++      }
++    });
++    win.addEventListener("popstate", onPopState, {
++      capture: true,
++      mozSystemGroup: true,
++    });
++    observer.observe(doc, { childList: true, subtree: true });
++
++    return new Promise(resolve => {
++      let timer = lazy.setInterval(() => {
++        let now = Date.now();
++        let gone = !this.manager || this.manager.isClosed;
++        if (!gone && now - start < HISTORY_MAX) {
++          if (!active) {
++            return;
++          }
++          let count = this._requests().filter(other => !old.has(other)).length;
++          if (count != fetching) {
++            fetching = count;
++            active = now;
++          }
++          let enough = changed >= HISTORY_CHANGE;
++          if (
++            !(enough && now - changedAt > HISTORY_REST_MAX) &&
++            (now - active < HISTORY_QUIET || (fetching && !enough))
++          ) {
++            return;
++          }
++        }
++        lazy.clearInterval(timer);
++        observer.disconnect();
++        if (!gone) {
++          win.removeEventListener("popstate", onPopState, {
++            capture: true,
++            mozSystemGroup: true,
++          });
++        }
++        resolve(true);
++      }, 30);
++    });
 +  }
 +
 +  _handleTouch(event, win) {
@@ -589,16 +753,462 @@ index 0000000000000000000000000000000000000000..34f2402f3e05a0516392dfd3cce8027d
 +    }
 +  }
 +}
+diff --git a/browser/actors/PhoneSelectionChild.sys.mjs b/browser/actors/PhoneSelectionChild.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d05230112fe32
+--- /dev/null
++++ b/browser/actors/PhoneSelectionChild.sys.mjs
+@@ -0,0 +1,399 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// A tap moves less (CSS px) and is shorter (ms) than this.
++const TAP_SLOP = 10;
++const TAP_MS = 400;
++// After activation the page may still be getting the focus.
++const FOCUS_SETTLE_MS = 600;
++const CARETS_RETRY_MS = 400;
++const CARETS_RETRIES = 4;
++// A tap can become a click this much later.
++const CLICK_MS = 500;
++const MAX_TEXT = 5000;
++
++/**
++ * Follows a text selection that is made by touch in the phone layout, and keeps
++ * it adjustable: the parent shows a small bar with actions next to it
++ * (PhoneSelectionBar.sys.mjs), and the handles come back when something hid them
++ * while the selection is still there.
++ */
++export class PhoneSelectionChild extends JSWindowActorChild {
++  // Null, or {cursor, since, retries}. "cursor" is a place in a text field
++  // without selected text.
++  _active = null;
++  _caretVisible = false;
++  _tap = null;
++  _ignoreUntil = 0;
++  _scheduled = false;
++  _sent = false;
++
++  handleEvent(event) {
++    switch (event.type) {
++      case "mozcaretstatechanged":
++        this._onCarets(event);
++        break;
++      case "touchstart":
++        this._onTouchStart(event);
++        break;
++      case "touchend":
++        this._onTouchEnd(event);
++        break;
++      case "mousedown":
++      case "mouseup":
++      case "click":
++        // What the tap that ended the selection would do.
++        if (event.isTrusted && Date.now() < this._ignoreUntil) {
++          event.preventDefault();
++          event.stopImmediatePropagation();
++        }
++        break;
++      case "contextmenu":
++        // ContextMenuChild decides what a long press does, and tells the page
++        // when it is not for selecting text.
++        if (
++          event.isTrusted &&
++          event.mozInputSource == event.view?.MouseEvent.MOZ_SOURCE_TOUCH &&
++          this._ownsLongPress()
++        ) {
++          event.stopImmediatePropagation();
++        }
++        break;
++      case "pagehide":
++        if (event.target == this.document) {
++          this._deactivate();
++        }
++        break;
++      default:
++        // Scrolling, resizing, focus and changes of the selection.
++        if (this._active) {
++          this._schedule();
++        }
++    }
++  }
++
++  receiveMessage({ name, data }) {
++    if (name == "PhoneSelection:Do") {
++      this.perform(data.action);
++    }
++  }
++
++  _onCarets(event) {
++    this._caretVisible = event.caretVisible;
++    if (event.caretVisible) {
++      if (!event.collapsed) {
++        this._activate(false);
++      } else if (
++        event.selectionEditable &&
++        ["longpressonemptycontent", "taponcaret"].includes(event.reason)
++      ) {
++        this._activate(true);
++      }
++    }
++    if (this._active) {
++      if (event.caretVisible) {
++        this._active.retries = 0;
++      }
++      this._schedule();
++    }
++  }
++
++  _activate(cursor) {
++    if (!this._active || this._active.cursor != cursor) {
++      this._active = { cursor, since: Date.now(), retries: 0, offset: null };
++      if (cursor) {
++        this._active.offset = this._cursorOffset();
++      }
++    }
++  }
++
++  _deactivate() {
++    this._active = null;
++    if (this._sent) {
++      this._sent = false;
++      try {
++        this.sendAsyncMessage("PhoneSelection:Hide");
++      } catch (e) {
++        // The page is gone.
++      }
++    }
++  }
++
++  /**
++   * Shows the actions for what a long press selected.
++   *
++   * @returns {boolean} Whether there is something selected, or a text field.
++   */
++  offer() {
++    let selection = this._selection;
++    if (selection && !selection.isCollapsed) {
++      this._activate(false);
++    } else if (this._field) {
++      this._activate(true);
++    } else {
++      return false;
++    }
++    this._schedule();
++    return true;
++  }
++
++  _ownsLongPress() {
++    try {
++      return this.manager.getActor("ContextMenu").ownsLongPress;
++    } catch (e) {
++      return false;
++    }
++  }
++
++  // The focused text field or editable element in this document.
++  get _field() {
++    let el = Services.focus.focusedElement;
++    if (!el || el.documentGlobal != this.contentWindow) {
++      return this.document.designMode == "on" ? this.document.body : null;
++    }
++    return this._isEditable(el) ? el : null;
++  }
++
++  _isEditable(el) {
++    let win = this.contentWindow;
++    return (
++      (win.HTMLInputElement.isInstance(el) && el.mozIsTextField(false)) ||
++      win.HTMLTextAreaElement.isInstance(el) ||
++      el.isContentEditable
++    );
++  }
++
++  _hasEditor(el) {
++    let win = this.contentWindow;
++    return (
++      win.HTMLInputElement.isInstance(el) ||
++      win.HTMLTextAreaElement.isInstance(el)
++    );
++  }
++
++  get _selection() {
++    let field = this._field;
++    if (field && this._hasEditor(field)) {
++      return field.editor?.selection ?? null;
++    }
++    return this.contentWindow?.getSelection() ?? null;
++  }
++
++  _cursorOffset() {
++    let selection = this._selection;
++    return selection?.rangeCount
++      ? `${this._field?.value?.length ?? ""}/${selection.focusOffset}`
++      : null;
++  }
++
++  _schedule() {
++    if (this._scheduled || !this.contentWindow) {
++      return;
++    }
++    this._scheduled = true;
++    this.contentWindow.requestAnimationFrame(() => {
++      this._scheduled = false;
++      if (this._active && this.contentWindow) {
++        this._update();
++      }
++    });
++  }
++
++  _update() {
++    let { cursor, since, offset } = this._active;
++    let selection = this._selection;
++    let settled = Date.now() - since > FOCUS_SETTLE_MS;
++    if (settled && !this.document.hasFocus()) {
++      // Another app, tab or the address bar: this comes back with the focus.
++      if (this._sent) {
++        this._sent = false;
++        this.sendAsyncMessage("PhoneSelection:Hide");
++      }
++      return;
++    }
++    if (
++      !selection?.rangeCount ||
++      (cursor
++        ? !this._field || this._cursorOffset() != offset
++        : selection.isCollapsed)
++    ) {
++      this._deactivate();
++      return;
++    }
++    let rect = this._rect(selection);
++    if (!rect) {
++      this._deactivate();
++      return;
++    }
++    if (!cursor && !this._caretVisible) {
++      this._showCaretsSoon();
++    }
++    let field = this._field;
++    let password =
++      !!field && this._hasEditor(field) && !field.mozIsTextField?.(true);
++    if (field && this.contentWindow.HTMLTextAreaElement.isInstance(field)) {
++      password = false;
++    }
++    let screen = this.contentWindow.windowUtils.toScreenRect(
++      rect.left,
++      rect.top,
++      rect.width,
++      rect.height
++    );
++    // Where this process thinks that the page is on the screen. That is behind
++    // when the toolbox slides away, so the parent uses the difference.
++    let win = this.contentWindow;
++    let origin = this.browsingContext.parent
++      ? null
++      : {
++          x: win.mozInnerScreenX * win.devicePixelRatio,
++          y: win.mozInnerScreenY * win.devicePixelRatio,
++        };
++    this._sent = true;
++    this.sendAsyncMessage("PhoneSelection:Show", {
++      origin,
++      cursor,
++      editable: !!field,
++      password,
++      text:
++        cursor || password ? "" : selection.toString().slice(0, MAX_TEXT),
++      left: screen.left,
++      top: screen.top,
++      right: screen.right,
++      bottom: screen.bottom,
++    });
++  }
++
++  // Where the selection is, in this document. Of a text field only the part that
++  // is not scrolled out of it.
++  _rect(selection) {
++    let rect = selection.getRangeAt(0).getBoundingClientRect();
++    let field = this._field;
++    if (field) {
++      let box = field.getBoundingClientRect();
++      if (!rect.height) {
++        return box;
++      }
++      let top = Math.min(Math.max(rect.top, box.top), box.bottom);
++      let bottom = Math.max(Math.min(rect.bottom, box.bottom), top);
++      let left = Math.min(Math.max(rect.left, box.left), box.right);
++      let right = Math.max(Math.min(rect.right, box.right), left);
++      return { left, top, width: right - left, height: bottom - top };
++    }
++    return rect.height ? rect : null;
++  }
++
++  _showCaretsSoon() {
++    let active = this._active;
++    if (active.timer || active.retries >= CARETS_RETRIES) {
++      return;
++    }
++    active.timer = this.contentWindow.setTimeout(() => {
++      active.timer = null;
++      if (this._active == active && !this._caretVisible) {
++        active.retries++;
++        this._showCarets();
++      }
++    }, CARETS_RETRY_MS);
++  }
++
++  /**
++   * Shows the handles of the selection that is there: a long tap on selected
++   * text keeps the selection (AccessibleCaretManager::SelectWordOrShortcut).
++   */
++  _showCarets() {
++    let win = this.contentWindow;
++    let selection = this._selection;
++    if (!selection?.rangeCount || selection.isCollapsed) {
++      return;
++    }
++    let { innerWidth, innerHeight } = win;
++    for (let rect of selection.getRangeAt(0).getClientRects()) {
++      let x = (Math.max(rect.left, 0) + Math.min(rect.right, innerWidth)) / 2;
++      let y = (rect.top + rect.bottom) / 2;
++      if (rect.width > 2 && x > rect.left && x < rect.right && y > 0 && y < innerHeight) {
++        win.synthesizeMouseEvent(
++          "mouselongtap",
++          x,
++          y,
++          { inputSource: win.MouseEvent.MOZ_SOURCE_TOUCH },
++          { toWindow: true, isWidgetEventSynthesized: true }
++        );
++        return;
++      }
++    }
++  }
++
++  // Touches of the handles do not get here. A tap anywhere else ends the
++  // selection, and does nothing else. In a text field it places the cursor.
++  _onTouchStart(event) {
++    let [touch] = event.touches;
++    this._ignoreUntil = 0;
++    this._tap =
++      this._active && !this._active.cursor && event.touches.length == 1
++        ? { x: touch.screenX, y: touch.screenY, time: Date.now() }
++        : null;
++  }
++
++  _onTouchEnd(event) {
++    let tap = this._tap;
++    this._tap = null;
++    let [touch] = event.changedTouches;
++    if (
++      !tap ||
++      !this._active ||
++      Date.now() - tap.time > TAP_MS ||
++      Math.hypot(touch.screenX - tap.x, touch.screenY - tap.y) > TAP_SLOP
++    ) {
++      return;
++    }
++    let target = event.composedTarget;
++    if (this.contentWindow.HTMLElement.isInstance(target) && this._isEditable(target)) {
++      return;
++    }
++    this._ignoreUntil = Date.now() + CLICK_MS;
++    if (event.cancelable) {
++      event.preventDefault();
++    }
++    this._clear();
++  }
++
++  _clear() {
++    let selection = this._selection;
++    if (selection?.rangeCount) {
++      if (this._field) {
++        selection.collapseToEnd();
++      } else {
++        selection.removeAllRanges();
++      }
++    }
++    this._deactivate();
++  }
++
++  perform(action) {
++    let { docShell } = this;
++    switch (action) {
++      case "copy":
++        docShell.doCommand("cmd_copy");
++        this._clear();
++        break;
++      case "cut":
++        docShell.doCommand("cmd_cut");
++        this._deactivate();
++        break;
++      case "paste":
++        docShell.doCommand("cmd_paste");
++        this._deactivate();
++        break;
++      case "select-all":
++        docShell.doCommand("cmd_selectAll");
++        this._active = null;
++        this.offer();
++        break;
++      case "clear":
++        this._clear();
++        break;
++    }
++  }
++}
+diff --git a/browser/actors/PhoneSelectionParent.sys.mjs b/browser/actors/PhoneSelectionParent.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b46f2eb89a66d1db17833f98df38996757b1f356
+--- /dev/null
++++ b/browser/actors/PhoneSelectionParent.sys.mjs
+@@ -0,0 +1,33 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  PhoneSelectionBar:
++    "moz-src:///browser/components/customizableui/PhoneSelectionBar.sys.mjs",
++});
++
++export class PhoneSelectionParent extends JSWindowActorParent {
++  receiveMessage({ name, data }) {
++    let browser = this.browsingContext?.top.embedderElement;
++    let win = browser?.documentGlobal;
++    if (!win?.gBrowser) {
++      return;
++    }
++    if (name == "PhoneSelection:Show") {
++      lazy.PhoneSelectionBar.show(win, browser, this, data);
++    } else if (name == "PhoneSelection:Hide") {
++      lazy.PhoneSelectionBar.hide(win, this);
++    }
++  }
++
++  didDestroy() {
++    lazy.PhoneSelectionBar.forget(this);
++  }
++
++  perform(action) {
++    this.sendAsyncMessage("PhoneSelection:Do", { action });
++  }
++}
 diff --git a/browser/actors/moz.build b/browser/actors/moz.build
-index 04f4e98640b569fdf84894275456b66f6123e3e5..6f4d7281ce50bc2ad8746f66bdcebac0d327fa28 100644
+index 04f4e98640b569fdf84894275456b66f6123e3e5..0c702f5396cdb5d2b06dd17ccf2dd8bf99ba5957 100644
 --- a/browser/actors/moz.build
 +++ b/browser/actors/moz.build
-@@ -125,6 +125,8 @@ FINAL_TARGET_FILES.actors += [
+@@ -125,6 +125,10 @@ FINAL_TARGET_FILES.actors += [
      "PageInfoPreviewChild.sys.mjs",
      "PageStyleChild.sys.mjs",
      "PageStyleParent.sys.mjs",
 +    "PhoneScrollChild.sys.mjs",
 +    "PhoneScrollParent.sys.mjs",
++    "PhoneSelectionChild.sys.mjs",
++    "PhoneSelectionParent.sys.mjs",
      "PluginChild.sys.mjs",
      "PluginParent.sys.mjs",
      "PointerLockChild.sys.mjs",
@@ -670,10 +1280,10 @@ index d380089ca59a0728e9378503934b4c6c0432b8af..91463cb2e135a24e5a7fa87605bc2dd5
          panel.hidden = false;
          this.recordButtonTelemetry(reason || "extensions_panel_showing");
 diff --git a/browser/base/content/browser-commands.js b/browser/base/content/browser-commands.js
-index ea5aebcd3de9f52a4d91633df495f9a2a4c05195..a7bfdb303a9045599334465f65daec28d5c8b94f 100644
+index ea5aebcd3de9f52a4d91633df495f9a2a4c05195..1d03f519ff8693921a047994b6776265856aade1 100644
 --- a/browser/base/content/browser-commands.js
 +++ b/browser/base/content/browser-commands.js
-@@ -10,6 +10,13 @@ var kSkipCacheFlags =
+@@ -10,9 +10,17 @@ var kSkipCacheFlags =
  
  var BrowserCommands = {
    back(aEvent) {
@@ -687,7 +1297,30 @@ index ea5aebcd3de9f52a4d91633df495f9a2a4c05195..a7bfdb303a9045599334465f65daec28
      const where = BrowserUtils.whereToOpenLink(aEvent, false, true);
  
      if (where == "current") {
-@@ -580,7 +587,10 @@ var BrowserCommands = {
++      this._showHistoryProgress();
+       try {
+         gBrowser.goBack();
+       } catch (ex) {}
+@@ -21,10 +29,18 @@ var BrowserCommands = {
+     }
+   },
+ 
++  // Firefish: see PhoneProgress.sys.mjs.
++  _showHistoryProgress() {
++    ChromeUtils.importESModule(
++      "moz-src:///browser/components/customizableui/PhoneProgress.sys.mjs"
++    ).PhoneProgress.onHistory(window);
++  },
++
+   forward(aEvent) {
+     const where = BrowserUtils.whereToOpenLink(aEvent, false, true);
+ 
+     if (where == "current") {
++      this._showHistoryProgress();
+       try {
+         gBrowser.goForward();
+       } catch (ex) {}
+@@ -580,7 +596,10 @@ var BrowserCommands = {
    },
  
    downloadsUI() {
@@ -1138,6 +1771,28 @@ index 78158d0e07d04827f0f2e843367fb4c92633cf85..52eab63097bffea75ead55469940b977
  
      this.window.openLinkIn(
        this.linkURL,
+diff --git a/browser/base/content/utilityOverlay.js b/browser/base/content/utilityOverlay.js
+index 397864627f0cd0adb382450ce320fad6c15aadf2..8efc65e3c39ce3edd41ebc7f5a0eca1c621caab7 100644
+--- a/browser/base/content/utilityOverlay.js
++++ b/browser/base/content/utilityOverlay.js
+@@ -440,6 +440,17 @@ async function openPreferences(paneID, extraArgs) {
+   }
+ 
+   let win = Services.wm.getMostRecentWindow("navigator:browser");
++  if (
++    win &&
++    !extraArgs?.ownPage &&
++    !extraArgs?.urlParams &&
++    Services.prefs.getBoolPref("browser.window.phone-layout", false) &&
++    ChromeUtils.importESModule(
++      "moz-src:///browser/components/customizableui/PhoneSettings.sys.mjs"
++    ).PhoneSettings.showPane(win, paneID)
++  ) {
++    return;
++  }
+   let friendlyCategoryName = internalPrefCategoryNameToFriendlyName(paneID);
+   let params;
+   if (extraArgs && extraArgs.urlParams) {
 diff --git a/browser/branding/unofficial/content/about-logo-private.png b/browser/branding/unofficial/content/about-logo-private.png
 index 05441456001d94c5ad61f5c17ee16e346cc12d7b..fb9e5c87ce741277458c9a97895413e05e049fee 100644
 GIT binary patch
@@ -16368,10 +17023,10 @@ index 3c71921c795a1787879eee2d5b54b2bb28e869dd..cbae888ce27c12cb3347924d0e4925e1
        win.arguments = args; // <-- needs to be a plain JS array here.
  
 diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
-index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e1939590681abde80b 100644
+index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..5741143793bbf5ac2852801ce680121a86a1ae0f 100644
 --- a/browser/components/BrowserGlue.sys.mjs
 +++ b/browser/components/BrowserGlue.sys.mjs
-@@ -563,6 +563,11 @@ BrowserGlue.prototype = {
+@@ -563,6 +563,16 @@ BrowserGlue.prototype = {
  
    _earlyBlankFirstPaint(cmdLine) {
      let startTime = ChromeUtils.now();
@@ -16380,10 +17035,15 @@ index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e193959068
 +      "browser.window.phone-layout",
 +      false
 +    );
++    if (phoneLayout) {
++      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneScale.sys.mjs"
++      ).PhoneScale.start();
++    }
  
      let shouldCreateWindow = isPrivateWindow => {
        if (cmdLine.findFlag("wait-for-jsdebugger", false) != -1) {
-@@ -630,7 +635,7 @@ BrowserGlue.prototype = {
+@@ -630,7 +640,7 @@ BrowserGlue.prototype = {
        let height = getValue("height");
  
        // The clean profile case isn't handled yet. Return early for now.
@@ -16392,7 +17052,7 @@ index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e193959068
          return false;
        }
  
-@@ -656,7 +661,7 @@ BrowserGlue.prototype = {
+@@ -656,7 +666,7 @@ BrowserGlue.prototype = {
      // We use a null URI such that the window stays on the initial uncommitted about:blank
      let win = Services.ww.openWindow(
        null,
@@ -16401,7 +17061,7 @@ index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e193959068
        null,
        browserWindowFeatures,
        null
-@@ -678,8 +683,8 @@ BrowserGlue.prototype = {
+@@ -678,8 +688,8 @@ BrowserGlue.prototype = {
  
      // The sizemode="maximized" attribute needs to be set before first paint.
      let sizemode = getValue("sizemode");
@@ -16412,7 +17072,7 @@ index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e193959068
      if (sizemode == "maximized") {
        docElt.setAttribute("sizemode", sizemode);
  
-@@ -701,7 +706,21 @@ BrowserGlue.prototype = {
+@@ -701,7 +711,21 @@ BrowserGlue.prototype = {
      docElt.setAttribute("windowtype", "navigator:blank");
  
      // Show a blank window as soon as possible after start-up
@@ -16436,10 +17096,10 @@ index e7eaaa60b51bfadb3d8b21437dfdca4000e2ffe3..15745cadd891aee4f25e76e193959068
      ChromeUtils.addProfilerMarker("earlyBlankFirstPaint", startTime);
      win.openTime = ChromeUtils.now();
 diff --git a/browser/components/DesktopActorRegistry.sys.mjs b/browser/components/DesktopActorRegistry.sys.mjs
-index d82a1a9413a905112cb287a8da6b1a1ea589de94..b443dfa87d39d621a16d52f25be633ba6e7916df 100644
+index d82a1a9413a905112cb287a8da6b1a1ea589de94..bc5380fb95f0c00084e39b5709d8e605e14d5e9e 100644
 --- a/browser/components/DesktopActorRegistry.sys.mjs
 +++ b/browser/components/DesktopActorRegistry.sys.mjs
-@@ -500,6 +500,32 @@ let JSWINDOWACTORS = {
+@@ -500,6 +500,66 @@ let JSWINDOWACTORS = {
      remoteTypes: ["privilegedabout"],
    },
  
@@ -16469,10 +17129,44 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..b443dfa87d39d621a16d52f25be633ba
 +    safeForUntrustedWebProcess: true,
 +  },
 +
++  PhoneSelection: {
++    parent: {
++      esModuleURI: "resource:///actors/PhoneSelectionParent.sys.mjs",
++    },
++
++    child: {
++      esModuleURI: "resource:///actors/PhoneSelectionChild.sys.mjs",
++      events: {
++        mozcaretstatechanged: { capture: true, mozSystemGroup: true },
++        selectionchange: { capture: true, mozSystemGroup: true },
++        scroll: { capture: true, mozSystemGroup: true, passive: true },
++        mozvisualscroll: { mozSystemGroup: true },
++        mozvisualresize: { mozSystemGroup: true },
++        resize: { mozSystemGroup: true, passive: true },
++        focus: { capture: true, mozSystemGroup: true },
++        blur: { capture: true, mozSystemGroup: true },
++        touchstart: { mozSystemGroup: true, passive: true },
++        touchend: { mozSystemGroup: true, passive: false },
++        // Before the page gets them.
++        mousedown: { capture: true },
++        mouseup: { capture: true },
++        click: { capture: true },
++        contextmenu: { capture: true },
++        pagehide: { mozSystemGroup: true },
++      },
++    },
++
++    messageManagerGroups: ["browsers"],
++    enablePreference: "browser.window.phone-layout",
++    includeParent: true,
++    allFrames: true,
++    safeForUntrustedWebProcess: true,
++  },
++
    ContextMenu: {
      parent: {
        esModuleURI: "resource:///actors/ContextMenuParent.sys.mjs",
-@@ -509,6 +535,10 @@ let JSWINDOWACTORS = {
+@@ -509,6 +569,10 @@ let JSWINDOWACTORS = {
        esModuleURI: "resource:///actors/ContextMenuChild.sys.mjs",
        events: {
          contextmenu: { mozSystemGroup: true },
@@ -16485,40 +17179,92 @@ index d82a1a9413a905112cb287a8da6b1a1ea589de94..b443dfa87d39d621a16d52f25be633ba
  
 diff --git a/browser/components/aboutlogins/content/aboutLogins-phone.css b/browser/components/aboutlogins/content/aboutLogins-phone.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..41881980fa619ea62f580b56b9633c7894aef501
+index 0000000000000000000000000000000000000000..29e44d242882e9cde23334567cda5f57832f0245
 --- /dev/null
 +++ b/browser/components/aboutlogins/content/aboutLogins-phone.css
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,77 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 +
++#phone-back,
++#phone-title {
++  display: none;
++}
++
++/* One thing at a time: the list, or the login that was tapped (.phone-detail). */
 +@media (max-width: 480px) {
 +  body {
 +    --sidebar-width: 100%;
 +    grid-template-columns: minmax(0, 1fr);
-+    grid-template-rows: auto minmax(0, 40%) minmax(0, 1fr);
++    grid-template-rows: auto minmax(0, 1fr);
 +  }
 +
 +  header {
-+    padding-inline: var(--space-medium);
++    min-height: 56px;
++    box-sizing: border-box;
++    padding-block: var(--space-xsmall);
++    padding-inline: var(--space-large);
 +  }
 +
-+  login-filter {
-+    min-width: 0;
-+    margin-inline: 0;
++  fxaccounts-button {
++    display: none;
++  }
++
++  #phone-title {
++    display: block;
 +    flex-grow: 1;
++    margin: 0;
++    font-size: 1.4em;
++    font-weight: var(--font-weight);
++  }
++
++  #phone-back {
++    width: 44px;
++    min-width: 44px;
++    height: 44px;
++    margin: 0;
++    margin-inline: calc(-1 * var(--space-medium)) var(--space-small);
++    border: none;
++    background: url("chrome://browser/skin/back.svg") center / 20px no-repeat;
++    -moz-context-properties: fill;
++    fill: currentColor;
++  }
++
++  .phone-detail #phone-back {
++    display: block;
++  }
++
++  .phone-detail menu-button {
++    display: none;
++  }
++
++  login-list,
++  login-item {
++    grid-area: 2 / 1;
++    min-width: 0;
++    min-height: 0;
 +  }
 +
 +  login-list {
-+    grid-row: auto;
++    border-inline-end: none;
++  }
++
++  /* Still laid out, so that it keeps its place. */
++  .phone-detail login-list {
++    visibility: hidden;
++  }
++
++  :root:not(.phone-detail) login-item,
++  :root login-intro {
++    display: none !important;
 +  }
 +}
 diff --git a/browser/components/aboutlogins/content/aboutLogins.html b/browser/components/aboutlogins/content/aboutLogins.html
-index 9bbf5e69b17139d5063977334a869db090af3de1..95d078a091ba87e48f7527f26759b4eeffff8186 100644
+index 9bbf5e69b17139d5063977334a869db090af3de1..0dc70a250f5eeae608655c712a052181d726c2bb 100644
 --- a/browser/components/aboutlogins/content/aboutLogins.html
 +++ b/browser/components/aboutlogins/content/aboutLogins.html
-@@ -30,6 +30,7 @@
+@@ -30,10 +30,13 @@
      <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
      <link rel="stylesheet" href="chrome://browser/content/aboutlogins/aboutLogins.css">
      <link rel="stylesheet" href="chrome://browser/content/aboutlogins/common.css">
@@ -16526,7 +17272,21 @@ index 9bbf5e69b17139d5063977334a869db090af3de1..95d078a091ba87e48f7527f26759b4ee
      <link rel="icon" href="chrome://branding/content/icon32.png">
    </head>
    <body>
-@@ -266,6 +267,7 @@
+     <header>
++      <button id="phone-back" class="ghost-button" aria-label="Back"></button>
++      <h1 id="phone-title" data-l10n-id="about-logins-page-title-name"></h1>
+       <fxaccounts-button hidden></fxaccounts-button>
+       <menu-button></menu-button>
+     </header>
+@@ -180,6 +183,7 @@
+       <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
+       <link rel="stylesheet" href="chrome://browser/content/aboutlogins/common.css">
+       <link rel="stylesheet" href="chrome://browser/content/aboutlogins/components/login-list.css">
++      <link rel="stylesheet" href="chrome://browser/content/aboutlogins/components/login-list-phone.css">
+       <script type="module" src="chrome://browser/content/aboutlogins/components/login-command-button.mjs"></script>
+       <div class="listHeader">
+         <login-filter></login-filter>
+@@ -266,6 +270,7 @@
        <link rel="stylesheet" href="chrome://global/skin/in-content/common.css">
        <link rel="stylesheet" href="chrome://browser/content/aboutlogins/common.css">
        <link rel="stylesheet" href="chrome://browser/content/aboutlogins/components/login-item.css">
@@ -16535,10 +17295,85 @@ index 9bbf5e69b17139d5063977334a869db090af3de1..95d078a091ba87e48f7527f26759b4ee
          <div class="column">
            <div class="error-message">
 diff --git a/browser/components/aboutlogins/content/aboutLogins.mjs b/browser/components/aboutlogins/content/aboutLogins.mjs
-index ba7aa5f1a11362a6671d1e606467684966f101f6..49b453f8d8090d4de955baebac30e1aee3a06e87 100644
+index ba7aa5f1a11362a6671d1e606467684966f101f6..a7e2940ddce9c0174126f934d3065ae602acedd3 100644
 --- a/browser/components/aboutlogins/content/aboutLogins.mjs
 +++ b/browser/components/aboutlogins/content/aboutLogins.mjs
-@@ -311,6 +311,6 @@ if (searchParamsChanged) {
+@@ -29,6 +29,64 @@ const gElements = {
+   },
+ };
+ 
++// Firefish: on a phone the list fills the page, and a login opens over it. That
++// is a step in the history, so that going back closes it.
++const PhoneDetail = {
++  get shown() {
++    return document.documentElement.classList.contains("phone-detail");
++  },
++
++  _show(shown) {
++    document.documentElement.classList.toggle("phone-detail", shown);
++  },
++
++  init() {
++    if (history.state?.phoneDetail) {
++      history.replaceState(null, "");
++    }
++    gElements.loginList.addEventListener("click", event => {
++      if (
++        event
++          .composedPath()
++          .some(node => node.localName == "login-list-item" && node.dataset.guid)
++      ) {
++        this.open();
++      }
++    });
++    window.addEventListener("AboutLoginsShowBlankLogin", () => this.open());
++    window.addEventListener("AboutLoginsClearSelection", () => this.close());
++    window.addEventListener("popstate", event => {
++      if (event.state?.phoneDetail) {
++        this._show(true);
++      } else if (this.shown && gElements.loginItem.dataset.editing) {
++        // Ends editing first, which asks what to do with changes.
++        history.pushState({ phoneDetail: true }, "");
++        gElements.loginItem.handleCancelEvent();
++      } else {
++        this._show(false);
++      }
++    });
++    document
++      .getElementById("phone-back")
++      .addEventListener("click", () => history.back());
++  },
++
++  open() {
++    if (!this.shown && window.matchMedia("(max-width: 480px)").matches) {
++      history.pushState({ phoneDetail: true }, "");
++      this._show(true);
++    }
++  },
++
++  close() {
++    if (this.shown) {
++      this._show(false);
++      history.back();
++    }
++  },
++};
++PhoneDetail.init();
++
+ let numberOfLogins = 0;
+ 
+ function updateNoLogins() {
+@@ -104,6 +162,9 @@ window.addEventListener("AboutLoginsChromeToContent", event => {
+       // The loginRemoved function of loginItem needs to be called before
+       // the one in loginList since it will remove the editing. So that the
+       // discard dialog won't show up if we delete a login after edit it.
++      if (gElements.loginItem._login?.guid == event.detail.value.guid) {
++        PhoneDetail.close();
++      }
+       gElements.loginItem.loginRemoved(event.detail.value);
+       gElements.loginList.loginRemoved(event.detail.value);
+       numberOfLogins--;
+@@ -311,6 +372,6 @@ if (searchParamsChanged) {
  }
  
  if (!searchParamsChanged) {
@@ -16548,17 +17383,17 @@ index ba7aa5f1a11362a6671d1e606467684966f101f6..49b453f8d8090d4de955baebac30e1ae
  }
 diff --git a/browser/components/aboutlogins/content/components/login-item-phone.css b/browser/components/aboutlogins/content/components/login-item-phone.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..78bb64c1aee32b47ca6fe1aecc7ff000ac76cb6d
+index 0000000000000000000000000000000000000000..ff286dbc731b780e36a9f32c74af1422f53b63e4
 --- /dev/null
 +++ b/browser/components/aboutlogins/content/components/login-item-phone.css
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,68 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 +
 +@media (max-width: 480px) {
 +  .container {
-+    padding-inline: var(--space-medium);
++    padding-inline: var(--space-large);
 +  }
 +
 +  .header {
@@ -16566,20 +17401,141 @@ index 0000000000000000000000000000000000000000..78bb64c1aee32b47ca6fe1aecc7ff000
 +    gap: var(--space-medium);
 +    margin-block-end: var(--space-large);
 +  }
++
++  .title {
++    flex: 1 1 60%;
++    min-width: 0;
++    overflow-wrap: anywhere;
++  }
++
++  .detail-row {
++    margin-block-end: var(--space-large);
++  }
++
++  .detail-grid {
++    grid-template-columns: minmax(0, 1fr) auto;
++    justify-content: stretch;
++    row-gap: var(--space-large);
++  }
++
++  :host([data-editing]) .detail-grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  :host([data-editing]) .detail-cell input:read-write:not([type="checkbox"]),
++  :host([data-editing]) input[type="password"]:read-only {
++    width: 100%;
++  }
++
++  :host([data-editing]) .action-buttons {
++    flex: 1 1 100%;
++  }
++
++  .form-actions-row {
++    flex: none;
++    width: auto;
++    justify-content: flex-start;
++  }
++
++  .action-buttons {
++    flex-wrap: wrap;
++    gap: var(--space-small);
++  }
++
++  :host([data-editing]) edit-button {
++    display: none;
++  }
++
++  .form-actions-row,
++  .form-actions-row > button {
++    margin: 0;
++  }
++
++  button {
++    min-width: 0;
++  }
 +}
+diff --git a/browser/components/aboutlogins/content/components/login-list-lit-item.css b/browser/components/aboutlogins/content/components/login-list-lit-item.css
+index 65da3c79b84cdcf0bfc0762278f70919df88b32b..e1a0369dd394a62a9539d9bc5faedd81805a72c9 100644
+--- a/browser/components/aboutlogins/content/components/login-list-lit-item.css
++++ b/browser/components/aboutlogins/content/components/login-list-lit-item.css
+@@ -80,3 +80,19 @@
+     fill-opacity: 1;
+   }
+ }
++
++/* Firefish: on a phone the selected login is not next to the list. */
++@media (max-width: 480px) {
++  .list-item {
++    padding-inline-start: 16px;
++    border-inline-start: none;
++  }
++
++  .list-item.selected {
++    background-color: transparent;
++  }
++
++  .list-item.selected .title {
++    font-weight: inherit;
++  }
++}
+diff --git a/browser/components/aboutlogins/content/components/login-list-phone.css b/browser/components/aboutlogins/content/components/login-list-phone.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..c46e1080c93c7446b7840d8d5e3483f03f030a9f
+--- /dev/null
++++ b/browser/components/aboutlogins/content/components/login-list-phone.css
+@@ -0,0 +1,22 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++@media (max-width: 480px) {
++  :host {
++    border-inline-end: none;
++  }
++
++  .listHeader {
++    padding: var(--space-small) var(--space-large) var(--space-medium);
++  }
++
++  login-filter {
++    flex: 1;
++    min-width: 0;
++  }
++
++  .meta {
++    padding-block-end: var(--space-medium);
++  }
++}
+diff --git a/browser/components/aboutlogins/content/components/login-list.mjs b/browser/components/aboutlogins/content/components/login-list.mjs
+index 510d55f2e2327aeee29a805dc58b49ee564ea026..714a7b8e1c461050a1c697fde385074d34d931d7 100644
+--- a/browser/components/aboutlogins/content/components/login-list.mjs
++++ b/browser/components/aboutlogins/content/components/login-list.mjs
+@@ -921,6 +921,10 @@ export default class LoginList extends HTMLElement {
+   }
+ 
+   updateSelectedLocationHash(guid) {
++    if (window.matchMedia("(max-width: 480px)").matches) {
++      // Firefish: going back goes to the list (aboutLogins.mjs).
++      return;
++    }
+     window.location.hash = guid ? `#${encodeURIComponent(guid)}` : "";
+   }
+ 
 diff --git a/browser/components/aboutlogins/jar.mn b/browser/components/aboutlogins/jar.mn
-index 1db18ccaeb1a71bfc31f0999869fc4e8bb00cf2d..6b1ad6c575627f02e393db1c604ff34bde70260a 100644
+index 1db18ccaeb1a71bfc31f0999869fc4e8bb00cf2d..2734c13d7e6bd85d707ae45385478d1def624b58 100644
 --- a/browser/components/aboutlogins/jar.mn
 +++ b/browser/components/aboutlogins/jar.mn
-@@ -25,6 +25,7 @@ browser.jar:
+@@ -25,6 +25,8 @@ browser.jar:
    content/browser/aboutlogins/components/login-intro.css                 (content/components/login-intro.css)
    content/browser/aboutlogins/components/login-intro.mjs                  (content/components/login-intro.mjs)
    content/browser/aboutlogins/components/login-item.css                  (content/components/login-item.css)
 +  content/browser/aboutlogins/components/login-item-phone.css            (content/components/login-item-phone.css)
++  content/browser/aboutlogins/components/login-list-phone.css            (content/components/login-list-phone.css)
    content/browser/aboutlogins/components/login-item.mjs                   (content/components/login-item.mjs)
    content/browser/aboutlogins/components/login-list.css                  (content/components/login-list.css)
    content/browser/aboutlogins/components/login-list.mjs                   (content/components/login-list.mjs)
-@@ -41,6 +42,7 @@ browser.jar:
+@@ -41,6 +43,7 @@ browser.jar:
    content/browser/aboutlogins/icons/breached-website.svg                 (content/icons/breached-website.svg)
    content/browser/aboutlogins/icons/vulnerable-password.svg              (content/icons/vulnerable-password.svg)
    content/browser/aboutlogins/aboutLogins.css                            (content/aboutLogins.css)
@@ -16977,10 +17933,10 @@ index 0000000000000000000000000000000000000000..ccf6a2e15cf5d9c8d27ca6da14868b31
 +};
 diff --git a/browser/components/customizableui/PhoneBack.sys.mjs b/browser/components/customizableui/PhoneBack.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..396452df955fefb6c30944c9ca38a49638644ba6
+index 0000000000000000000000000000000000000000..905f7e19792e3de60950db432c30daf8552886d8
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneBack.sys.mjs
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,129 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -17005,6 +17961,8 @@ index 0000000000000000000000000000000000000000..396452df955fefb6c30944c9ca38a496
 +  _from: new WeakMap(),
 +  // tab -> the screen it was opened from, until it is selected
 +  _openedFrom: new WeakMap(),
++  // tab -> shows again what it was opened from, when that is not a tab
++  _returns: new WeakMap(),
 +  // Tabs that were opened for a screen.
 +  _screens: new WeakSet(),
 +
@@ -17053,6 +18011,10 @@ index 0000000000000000000000000000000000000000..396452df955fefb6c30944c9ca38a496
 +    }
 +  },
 +
++  setReturn(tab, show) {
++    this._returns.set(tab, show);
++  },
++
 +  /**
 +   * Whether going back closes the selected tab.
 +   *
@@ -17097,8 +18059,10 @@ index 0000000000000000000000000000000000000000..396452df955fefb6c30944c9ca38a496
 +        gBrowser.visibleTabs.findLast(other => other != tab) ??
 +        gBrowser.addTrustedTab(win.BROWSER_NEW_TAB_URL);
 +    }
++    let show = this._isScreen(tab) && this._returns.get(tab);
 +    gBrowser.selectedTab = from;
 +    gBrowser.removeTab(tab);
++    show?.();
 +    return true;
 +  },
 +};
@@ -18608,10 +19572,10 @@ index 0000000000000000000000000000000000000000..a5f2269b6c11897231b0034f41664e81
 +};
 diff --git a/browser/components/customizableui/PhoneMenu.sys.mjs b/browser/components/customizableui/PhoneMenu.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659996a728c
+index 0000000000000000000000000000000000000000..429382c9173f718f407956083d0dc1949516bce9
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneMenu.sys.mjs
-@@ -0,0 +1,721 @@
+@@ -0,0 +1,723 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -18631,6 +19595,8 @@ index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659
 +  PhoneBack: "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs",
 +  PhoneDownloads:
 +    "moz-src:///browser/components/customizableui/PhoneDownloads.sys.mjs",
++  PhoneSettings:
++    "moz-src:///browser/components/customizableui/PhoneSettings.sys.mjs",
 +  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 +  UIState: "resource://services-sync/UIState.sys.mjs",
 +});
@@ -19310,7 +20276,7 @@ index 0000000000000000000000000000000000000000..85e2d388c9e8df70b718998547018659
 +        id: "settings",
 +        icon: GLOBAL_ICONS + "settings.svg",
 +        label: "Settings",
-+        action: () => win.openPreferences(),
++        action: () => lazy.PhoneSettings.show(win),
 +      })
 +    );
 +  }
@@ -19901,10 +20867,10 @@ index 0000000000000000000000000000000000000000..1e631ede1aa81f7dd133808607da81d2
 +};
 diff --git a/browser/components/customizableui/PhoneProgress.sys.mjs b/browser/components/customizableui/PhoneProgress.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f996035bf4686
+index 0000000000000000000000000000000000000000..c2c16e026d2060b234e4d3ad37300977c83d1e5b
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneProgress.sys.mjs
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,149 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -19921,10 +20887,14 @@ index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f9960
 +// answers, and until everything is loaded.
 +const STARTED = 0.4;
 +const ANSWERED = 0.95;
++// Going back or forward in less time than this (ms) shows no bar.
++const HISTORY_DELAY = 250;
 +
 +class ProgressBar {
 +  // Progress of the tabs that are loading: browser -> 0..1.
 +  loading = new WeakMap();
++  // Tabs that go back or forward: browser -> the timer that shows the bar.
++  history = new WeakMap();
 +
 +  constructor(win) {
 +    this.win = win;
@@ -19963,11 +20933,55 @@ index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f9960
 +    this.bar.style.setProperty("--phone-progress", value);
 +  }
 +
++  finish(browser) {
++    this.loading.delete(browser);
++    if (browser == this.win.gBrowser.selectedBrowser) {
++      this.bar.setAttribute("done", "true");
++      this.bar.removeAttribute("loading");
++      this.bar.style.setProperty("--phone-progress", 1);
++    }
++  }
++
++  stopHistory(browser) {
++    this.win.clearTimeout(this.history.get(browser));
++    return this.history.delete(browser);
++  }
++
++  // Many sites change their page themselves when going back, without loading
++  // one. The page tells when it is done with that.
++  async onHistory(browser) {
++    this.stopHistory(browser);
++    let actor;
++    try {
++      actor =
++        browser.browsingContext.currentWindowGlobal.getActor("PhoneScroll");
++    } catch (e) {
++      return;
++    }
++    let timer = this.win.setTimeout(
++      () => this.set(browser, STARTED),
++      HISTORY_DELAY
++    );
++    this.history.set(browser, timer);
++    try {
++      await actor.sendQuery("PhoneScroll:HistoryDone");
++    } catch (e) {
++      // Another page was loaded.
++    }
++    if (this.history.get(browser) == timer) {
++      this.stopHistory(browser);
++      if (this.loading.has(browser)) {
++        this.finish(browser);
++      }
++    }
++  }
++
 +  onStateChange(browser, webProgress, request, flags) {
 +    if (!webProgress.isTopLevel || !(flags & STATE_IS_NETWORK)) {
 +      return;
 +    }
 +    if (flags & STATE_START) {
++      this.stopHistory(browser);
 +      let uri = request instanceof Ci.nsIChannel ? request.originalURI : null;
 +      if (uri && !/^(https?|file|view-source)$/.test(uri.scheme)) {
 +        return;
@@ -19975,12 +20989,7 @@ index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f9960
 +      this.loading.delete(browser);
 +      this.set(browser, STARTED);
 +    } else if (flags & STATE_STOP && this.loading.has(browser)) {
-+      this.loading.delete(browser);
-+      if (browser == this.win.gBrowser.selectedBrowser) {
-+        this.bar.setAttribute("done", "true");
-+        this.bar.removeAttribute("loading");
-+        this.bar.style.setProperty("--phone-progress", 1);
-+      }
++      this.finish(browser);
 +    }
 +  }
 +
@@ -19996,8 +21005,19 @@ index 0000000000000000000000000000000000000000..44361ff3a376293054a87fd1c62f9960
 +}
 +
 +export const PhoneProgress = {
++  _bars: new WeakMap(),
++
 +  init(win) {
-+    new ProgressBar(win);
++    this._bars.set(win, new ProgressBar(win));
++  },
++
++  /**
++   * To be called before the selected tab goes back or forward.
++   *
++   * @param {Window} win
++   */
++  onHistory(win) {
++    this._bars.get(win)?.onHistory(win.gBrowser.selectedBrowser);
 +  },
 +};
 diff --git a/browser/components/customizableui/PhonePullToRefresh.sys.mjs b/browser/components/customizableui/PhonePullToRefresh.sys.mjs
@@ -20068,6 +21088,1905 @@ index 0000000000000000000000000000000000000000..d49156e227a9c872b94943b865526d49
 +
 +  hide(win) {
 +    win.document?.getElementById(INDICATOR_ID)?.remove();
++  },
++};
+diff --git a/browser/components/customizableui/PhoneScale.sys.mjs b/browser/components/customizableui/PhoneScale.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..68aecb4fdac1527568dd966e790d8187ca665db7
+--- /dev/null
++++ b/browser/components/customizableui/PhoneScale.sys.mjs
+@@ -0,0 +1,161 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Sizes and theme of the phone layout, which follow Sailfish OS unless they are
++ * set in the settings (PhoneSettings.sys.mjs).
++ *
++ * Sailfish OS has a factor for the size of everything on a phone, and a text
++ * size that is set by the user. Both are in dconf, like the color scheme.
++ */
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  ctypes: "resource://gre/modules/ctypes.sys.mjs",
++});
++
++const PREF_ACTIVE = "browser.window.phone-layout";
++const PREF_DISPLAY_SIZE = "browser.phone-layout.display-size";
++const PREF_TEXT_SIZE = "browser.phone-layout.text-size";
++const PREF_THEME = "browser.phone-layout.theme";
++const PREF_SCALE = "layout.css.devPixelsPerPx";
++const PREF_DARK_APP = "ui.systemUsesDarkTheme";
++const PREF_PAGES = "layout.css.prefers-color-scheme.content-override";
++
++const DCONF_RATIO = "/desktop/sailfish/silica/theme_pixel_ratio";
++const DCONF_TEXT_SIZE = "/desktop/jolla/theme/font/sizeCategory";
++const DCONF_COLOR_SCHEME = "/desktop/jolla/theme/color_scheme";
++// CSS pixels are this much larger than those of Sailfish OS. That gives 2.4 on
++// the Jolla Phone (2026), which the layout was made on.
++const SCALE = 1.6;
++const DEFAULT_RATIO = 1.5;
++
++const DISPLAY_SIZES = { small: 0.87, auto: 1, large: 1.15, largest: 1.3 };
++const TEXT_SIZES = { normal: 1, large: 1.15, huge: 1.3, gigantic: 1.45 };
++
++// The libraries stay loaded: unloading ones that registered types crashes.
++let api;
++function loadApi() {
++  let { ctypes } = lazy;
++  let { default_abi: abi, voidptr_t: ptr } = ctypes;
++  let dconf = ctypes.open("libdconf.so.1");
++  let glib = ctypes.open("libglib-2.0.so.0");
++  let gobject = ctypes.open("libgobject-2.0.so.0");
++  let text = ctypes.char.ptr;
++  return {
++    create: dconf.declare("dconf_client_new", abi, ptr),
++    read: dconf.declare("dconf_client_read", abi, ptr, ptr, text),
++    print: glib.declare("g_variant_print", abi, text, ptr, ctypes.int),
++    unrefValue: glib.declare("g_variant_unref", abi, ctypes.void_t, ptr),
++    free: glib.declare("g_free", abi, ctypes.void_t, ptr),
++    unref: gobject.declare("g_object_unref", abi, ctypes.void_t, ptr),
++  };
++}
++
++function readDconf(keys) {
++  let result = {};
++  if (api === undefined) {
++    try {
++      api = loadApi();
++    } catch (e) {
++      // Not on Sailfish OS.
++      api = null;
++    }
++  }
++  if (!api) {
++    return result;
++  }
++  // A new client for every time: it sees changes that were made since.
++  let client = api.create();
++  for (let key of keys) {
++    let value = api.read(client, key);
++    if (!value.isNull()) {
++      let text = api.print(value, 0);
++      result[key] = text.readString().replace(/^'|'$/g, "");
++      api.free(text);
++      api.unrefValue(value);
++    }
++  }
++  api.unref(client);
++  return result;
++}
++
++export const PhoneScale = {
++  _text: 1,
++  _windows: new Set(),
++  _started: false,
++
++  /** Called before the first window opens. */
++  start() {
++    if (this._started || !Services.prefs.getBoolPref(PREF_ACTIVE, false)) {
++      return;
++    }
++    this._started = true;
++    this.update();
++    for (let pref of [PREF_DISPLAY_SIZE, PREF_TEXT_SIZE, PREF_THEME]) {
++      Services.prefs.addObserver(pref, () => this.update());
++    }
++  },
++
++  init(win) {
++    this.start();
++    this._windows.add(win);
++    this._applyText(win);
++    win.addEventListener("unload", () => this._windows.delete(win), {
++      once: true,
++    });
++    // Something may have been changed in the settings of Sailfish OS.
++    win.addEventListener("activate", event => {
++      if (event.target == win) {
++        this.update();
++      }
++    });
++  },
++
++  update() {
++    let values = readDconf([DCONF_RATIO, DCONF_TEXT_SIZE, DCONF_COLOR_SCHEME]);
++    let defaults = Services.prefs.getDefaultBranch("");
++
++    let ratio = parseFloat(values[DCONF_RATIO]);
++    if (!(ratio >= 0.5 && ratio <= 4)) {
++      ratio = DEFAULT_RATIO;
++    }
++    let size = Services.prefs.getStringPref(PREF_DISPLAY_SIZE, "auto");
++    let scale = (SCALE * ratio * (DISPLAY_SIZES[size] ?? 1)).toFixed(2);
++    scale = String(parseFloat(scale));
++    if (defaults.getCharPref(PREF_SCALE, "") != scale) {
++      defaults.setCharPref(PREF_SCALE, scale);
++    }
++
++    let text = Services.prefs.getStringPref(PREF_TEXT_SIZE, "auto");
++    if (text == "auto") {
++      text = values[DCONF_TEXT_SIZE];
++    }
++    this._text = TEXT_SIZES[text] ?? 1;
++    for (let win of this._windows) {
++      this._applyText(win);
++    }
++
++    let theme = Services.prefs.getStringPref(PREF_THEME, "");
++    if (theme) {
++      let dark =
++        theme == "auto" ? values[DCONF_COLOR_SCHEME] != "1" : theme == "dark";
++      if (Services.prefs.getIntPref(PREF_DARK_APP, -1) != Number(dark)) {
++        Services.prefs.setIntPref(PREF_DARK_APP, Number(dark));
++      }
++      if (Services.prefs.getIntPref(PREF_PAGES, -1) != Number(!dark)) {
++        Services.prefs.setIntPref(PREF_PAGES, Number(!dark));
++      }
++    }
++  },
++
++  _applyText(win) {
++    let root = win.document?.documentElement;
++    if (root) {
++      root.style.setProperty("--phone-text-scale", this._text);
++      root.toggleAttribute("phone-text-larger", this._text > 1);
++    }
++  },
++};
+diff --git a/browser/components/customizableui/PhoneSelectionBar.sys.mjs b/browser/components/customizableui/PhoneSelectionBar.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4067f58325751f6d1a629c55640c4fce2462d20
+--- /dev/null
++++ b/browser/components/customizableui/PhoneSelectionBar.sys.mjs
+@@ -0,0 +1,300 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * The actions for selected text in the phone layout: a small bar above or below
++ * the selection for as long as it is there. It is part of the window's document
++ * and never takes the focus, so that the handles of the selection keep working.
++ * See PhoneSelectionChild.sys.mjs for what happens in the page.
++ */
++
++import {
++  createElement,
++  showToast,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
++  SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
++  TranslationsParent: "resource://gre/actors/TranslationsParent.sys.mjs",
++});
++
++const BAR_ID = "phone-selection-bar";
++const GAP = 8;
++const EDGE = 8;
++const SLIDE_MS = 220;
++const MAX_SEARCH = 1000;
++
++class Bar {
++  constructor(win) {
++    this.win = win;
++    this.doc = win.document;
++    this.root = createElement(this.doc, "div", "");
++    this.root.id = BAR_ID;
++    this.root.setAttribute("role", "toolbar");
++    // The focus stays in the page.
++    for (let type of ["mousedown", "pointerdown"]) {
++      this.root.addEventListener(type, event => event.preventDefault());
++    }
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.hide = this.hide.bind(this);
++    this.place = this.place.bind(this);
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this.hide);
++    win.addEventListener("resize", this.place);
++  }
++
++  show(browser, actor, data) {
++    let { doc, root } = this;
++    if (!root.isConnected) {
++      this.expanded = false;
++      this.key = "";
++      doc.body.append(root);
++    }
++    if (this.actor != actor) {
++      this.expanded = false;
++    }
++    this.browser = browser;
++    this.actor = actor;
++    this.data = data;
++    let key = [data.cursor, data.editable, data.password, this.expanded].join();
++    if (key != this.key) {
++      this.key = key;
++      this.build();
++    }
++    this.place();
++    // Again when the toolbox is done sliding.
++    this.win.clearTimeout(this.timer);
++    this.timer = this.win.setTimeout(this.place, SLIDE_MS);
++  }
++
++  hide() {
++    this.cleanUpExtensionItems();
++    this.expanded = false;
++    this.key = "";
++    this.actor = null;
++    this.data = null;
++    this.root.remove();
++  }
++
++  button(label, action, className = "") {
++    let button = createElement(this.doc, "button", className, label);
++    button.tabIndex = -1;
++    button.addEventListener("click", event => {
++      event.stopPropagation();
++      action();
++    });
++    return button;
++  }
++
++  build() {
++    let { cursor, editable, password } = this.data;
++    let perform = action => () => this.actor?.perform(action);
++    let row = createElement(this.doc, "div", "phone-selection-row");
++    if (editable && !cursor && !password) {
++      row.append(this.button("Cut", perform("cut")));
++    }
++    if (!cursor && !password) {
++      row.append(
++        this.button("Copy", () => {
++          this.actor?.perform("copy");
++          showToast(this.win, "Copied");
++        })
++      );
++    }
++    if (editable) {
++      row.append(this.button("Paste", perform("paste")));
++    }
++    row.append(this.button("Select all", perform("select-all")));
++    if (!cursor && !password) {
++      if (!editable) {
++        row.append(this.button("Search", () => this.search()));
++      }
++      let more = this.button(
++        "⋮",
++        () => {
++          this.expanded = !this.expanded;
++          this.show(this.browser, this.actor, this.data);
++        },
++        "phone-selection-more"
++      );
++      more.setAttribute("aria-label", "More");
++      more.setAttribute("aria-expanded", String(!!this.expanded));
++      row.append(more);
++    }
++    this.cleanUpExtensionItems();
++    this.root.replaceChildren(row);
++    if (this.expanded) {
++      let list = createElement(this.doc, "div", "phone-selection-list");
++      if (editable) {
++        list.append(this.button("Search", () => this.search()));
++      }
++      if (this.win.SelectTranslationsPanel && lazy.TranslationsParent.getIsTranslationsEngineSupported()) {
++        list.append(this.button("Translate", () => this.translate()));
++      }
++      for (let item of this.extensionItems()) {
++        list.append(
++          this.button(item.getAttribute("label"), () => {
++            item.doCommand();
++            this.actor?.perform("clear");
++          })
++        );
++      }
++      this.root.append(list);
++    }
++  }
++
++  /**
++   * Above the selection, or below it and its handles. A selection that leaves no
++   * room gets it at the edge where there is no handle.
++   */
++  place() {
++    let { win, root, data, browser } = this;
++    if (!data || !root.isConnected) {
++      return;
++    }
++    let area = browser.getBoundingClientRect();
++    let ratio = win.devicePixelRatio;
++    let { origin } = data;
++    let dx = origin ? area.left - origin.x / ratio : -win.mozInnerScreenX;
++    let dy = origin ? area.top - origin.y / ratio : -win.mozInnerScreenY;
++    let left = data.left / ratio + dx;
++    let right = data.right / ratio + dx;
++    let top = data.top / ratio + dy;
++    let bottom = data.bottom / ratio + dy;
++    let handle = parseFloat(
++      Services.prefs.getCharPref("layout.accessiblecaret.height", "36")
++    );
++    let { width, height } = root.getBoundingClientRect();
++    let min = area.top + GAP;
++    let max = Math.max(area.bottom - height - GAP, min);
++    let y = top - height - GAP;
++    if (y < min) {
++      y = bottom + handle + GAP;
++      if (y > max) {
++        y = top >= min || bottom > area.bottom - handle ? max : min;
++      }
++    }
++    y = Math.min(Math.max(y, min), max);
++    let x = (left + right - width) / 2;
++    x = Math.min(Math.max(x, EDGE), Math.max(win.innerWidth - width - EDGE, EDGE));
++    root.style.left = `${Math.round(x)}px`;
++    root.style.top = `${Math.round(y)}px`;
++  }
++
++  get text() {
++    return this.data?.text.trim() ?? "";
++  }
++
++  async search() {
++    let { win, browser, text, actor } = this;
++    let engine = lazy.PrivateBrowsingUtils.isWindowPrivate(win)
++      ? await lazy.SearchService.getDefaultPrivate()
++      : await lazy.SearchService.getDefault();
++    let submission = engine?.getSubmission(text.slice(0, MAX_SEARCH));
++    if (!submission || win.closed) {
++      return;
++    }
++    actor?.perform("clear");
++    win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(submission.uri.spec, {
++      postData: submission.postData,
++      ownerTab: win.gBrowser.getTabForBrowser(browser),
++      openerBrowser: browser,
++    });
++  }
++
++  translate() {
++    let { win, text } = this;
++    let event = new win.MouseEvent("click");
++    win.SelectTranslationsPanel.open(
++      event,
++      win.mozInnerScreenX,
++      win.mozInnerScreenY,
++      text,
++      true,
++      win.SelectTranslationsPanel.getLangPairPromise(text)
++    ).catch(console.error);
++  }
++
++  /**
++   * The items of extensions for selected text. They are made for a real menu,
++   * which is never shown here.
++   *
++   * @returns {Element[]}
++   */
++  extensionItems() {
++    let { doc, browser, data } = this;
++    let menu = doc.createXULElement("menupopup");
++    menu.hidden = true;
++    doc.getElementById("mainPopupSet").append(menu);
++    this.extensionMenu = menu;
++    let subject = {
++      menu,
++      tab: this.win.gBrowser.getTabForBrowser(browser),
++      timeStamp: Date.now(),
++      isContentSelected: true,
++      isTextSelected: true,
++      onEditable: data.editable,
++      onTextInput: data.editable,
++      pageUrl: browser.currentURI.spec,
++      selectionText: this.text,
++      frameId: 0,
++    };
++    subject.wrappedJSObject = subject;
++    try {
++      Services.obs.notifyObservers(subject, "on-build-contextmenu");
++    } catch (e) {
++      console.error(e);
++    }
++    return [...menu.querySelectorAll("menuitem")].filter(
++      item => item.getAttribute("label") && !item.hidden && !item.disabled
++    );
++  }
++
++  cleanUpExtensionItems() {
++    let menu = this.extensionMenu;
++    this.extensionMenu = null;
++    if (menu) {
++      menu.dispatchEvent(new this.win.Event("popuphidden"));
++      menu.remove();
++    }
++  }
++}
++
++export const PhoneSelectionBar = {
++  _bars: new WeakMap(),
++  // actor -> the bar it uses
++  _actors: new WeakMap(),
++
++  show(win, browser, actor, data) {
++    if (browser != win.gBrowser.selectedBrowser) {
++      return;
++    }
++    let bar = this._bars.get(win);
++    if (!bar) {
++      bar = new Bar(win);
++      this._bars.set(win, bar);
++    }
++    if (!browser.contains(win.document.activeElement)) {
++      browser.focus();
++    }
++    this._actors.set(actor, bar);
++    bar.show(browser, actor, data);
++  },
++
++  hide(win, actor) {
++    let bar = this._bars.get(win);
++    if (bar?.actor == actor) {
++      bar.hide();
++    }
++  },
++
++  forget(actor) {
++    let bar = this._actors.get(actor);
++    if (bar?.actor == actor) {
++      bar.hide();
++    }
++  },
++};
+diff --git a/browser/components/customizableui/PhoneSettings.sys.mjs b/browser/components/customizableui/PhoneSettings.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db0a17eef9
+--- /dev/null
++++ b/browser/components/customizableui/PhoneSettings.sys.mjs
+@@ -0,0 +1,1420 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * The settings of the phone layout, like those of Firefox for Android: a list
++ * with a few small pages. Everything else is in about:preferences, which the
++ * rows for it open at the right place.
++ */
++
++import {
++  addSwipeBack,
++  createElement,
++  createIcon,
++  showToast,
++} from "moz-src:///browser/components/customizableui/PhoneMenu.sys.mjs";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  LangPackMatcher: "moz-src:///intl/locale/LangPackMatcher.sys.mjs",
++  LinkPreview: "moz-src:///browser/components/genai/LinkPreview.sys.mjs",
++  PdfJsGuessAltTextFeature: "resource://pdf.js/PdfJsAIFeature.sys.mjs",
++  PhoneBack: "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs",
++  Sanitizer: "resource:///modules/Sanitizer.sys.mjs",
++  SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
++  SpeechRecognitionFeature:
++    "moz-src:///dom/media/webspeech/recognition/SpeechRecognitionFeature.sys.mjs",
++  TranslationsFeature:
++    "chrome://global/content/translations/TranslationsFeature.sys.mjs",
++  TranslationsParent: "resource://gre/actors/TranslationsParent.sys.mjs",
++  UIState: "resource://services-sync/UIState.sys.mjs",
++  Weave: "resource://services-sync/main.sys.mjs",
++});
++
++const SCREEN_ID = "phone-settings";
++const CLOSE_MS = 180;
++const BROWSER_ICONS = "chrome://browser/skin/";
++const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const ISSUES_URL = "https://github.com/DaDosDude/firefish/issues/new/choose";
++const SOURCE_URL = "https://github.com/DaDosDude/firefish";
++
++const PREF_AUTOHIDE = "browser.window.phone-layout.autohide";
++const PREF_BOTTOM = "browser.phone-layout.bottom-toolbar";
++const PREF_EXTENSIONS = "extensions.unifiedExtensions.button.always_visible";
++const PREF_DISPLAY_SIZE = "browser.phone-layout.display-size";
++const PREF_TEXT_SIZE = "browser.phone-layout.text-size";
++const PREF_THEME = "browser.phone-layout.theme";
++const PREF_TRACKING = "browser.contentblocking.category";
++const PREF_STARTUP = "browser.startup.page";
++
++const TRACKING = { standard: "Standard", strict: "Strict", custom: "Custom" };
++
++const { prefs } = Services;
++
++// The choices of a setting, as [value, label, detail].
++const THEMES = [
++  ["light", "Light"],
++  ["dark", "Dark"],
++  ["auto", "Same as Sailfish OS"],
++];
++const DISPLAY_SIZES = [
++  ["small", "Smaller"],
++  ["auto", "Automatic", "The right size for this phone"],
++  ["large", "Larger"],
++  ["largest", "Largest"],
++];
++const TEXT_SIZES = [
++  ["auto", "Same as Sailfish OS"],
++  ["normal", "Normal"],
++  ["large", "Large"],
++  ["huge", "Huge"],
++  ["gigantic", "Gigantic"],
++];
++
++const PREF_LANGUAGES = "intl.accept_languages";
++const PREF_TRANSLATE = {
++  always: "browser.translations.alwaysTranslateLanguages",
++  never: "browser.translations.neverTranslateLanguages",
++};
++const PREF_AI = "browser.ai.control.";
++const HOME = "browser.newtabpage.activity-stream.";
++
++const ZOOM = [50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200];
++const ENGINES = [
++  ["bookmarks", "Bookmarks"],
++  ["history", "History"],
++  ["tabs", "Open tabs"],
++  ["passwords", "Passwords"],
++  ["addresses", "Addresses"],
++  ["creditcards", "Payment methods"],
++  ["addons", "Add-ons"],
++  ["prefs", "Settings"],
++];
++// As [name of the preference, label, detail, where it is].
++const AI_FEATURES = [
++  ["translations", "Translations", "Translate pages on your phone", "TranslationsFeature"],
++  ["speechRecognition", "Speech recognition", "Turn speech into text on your phone", "SpeechRecognitionFeature"],
++  ["pdfjsAltText", "Image descriptions in PDFs", "Suggest a description when you add a picture", "PdfJsGuessAltTextFeature"],
++  ["linkPreviewKeyPoints", "Key points in link previews", "A short summary of a page before you open it", "LinkPreview"],
++];
++// As [permission, label, preference with the default].
++const PERMISSIONS = [
++  ["geo", "Location", "permissions.default.geo"],
++  ["camera", "Camera", "permissions.default.camera"],
++  ["microphone", "Microphone", "permissions.default.microphone"],
++  ["desktop-notification", "Notifications", "permissions.default.desktop-notification"],
++  ["autoplay-media", "Autoplay", "media.autoplay.default"],
++  ["popup", "Pop-ups", "dom.disable_open_during_load"],
++];
++// Firefox's own pages, as [name, label].
++const PANES = [
++  ["paneSync", "Account and sync"],
++  ["paneHome", "Home and startup"],
++  ["paneSearch", "Search"],
++  ["panePrivacy", "Privacy and security"],
++  ["panePasswordsAutofill", "Passwords and autofill"],
++  ["paneAppearance", "Appearance"],
++  ["paneDownloads", "Downloads"],
++  ["paneTabsBrowsing", "Tabs and browsing"],
++  ["paneAccessibility", "Accessibility"],
++  ["paneLanguages", "Languages"],
++  ["paneTranslations", "Translations"],
++  ["paneAi", "AI controls"],
++  ["panePermissionsData", "Permissions and data"],
++  ["paneAbout", "About"],
++];
++
++// The pages whose settings can be found, besides the first one.
++const FIND_PAGES = [
++  "main",
++  "homepage",
++  "search",
++  "searchEngines",
++  "tabs",
++  "customize",
++  "autofill",
++  "accessibility",
++  "languages",
++  "translations",
++  "ai",
++  "tracking",
++  "clearData",
++  "permissions",
++  "downloads",
++];
++// Firefox's own pages that have a page here, by the name in their address.
++const PAGE_FOR_PANE = {
++  general: "main",
++  home: "homepage",
++  search: "search",
++  passwordsAutofill: "autofill",
++  appearance: "customize",
++  downloads: "downloads",
++  tabsBrowsing: "tabs",
++  accessibility: "accessibility",
++  languages: "languages",
++  translations: "translations",
++  ai: "ai",
++  permissionsData: "permissions",
++  "privacy-permissions": "permissions",
++  "privacy-sitedata": "clearData",
++  "privacy-trackingprotection": "tracking",
++};
++
++function languageNames(codes) {
++  return Services.intl.getLocaleDisplayNames(undefined, codes);
++}
++
++function prefList(pref) {
++  let value =
++    pref == PREF_LANGUAGES
++      ? Services.locale.acceptLanguages
++      : prefs.getCharPref(pref, "");
++  return value
++    .split(",")
++    .map(item => item.trim())
++    .filter(item => item);
++}
++
++function count(number, one, more) {
++  return number ? `${number} ${number == 1 ? one : more}` : "None";
++}
++
++function currentTheme() {
++  let theme = prefs.getStringPref(PREF_THEME, "");
++  return theme || (prefs.getIntPref("ui.systemUsesDarkTheme", 1) ? "dark" : "light");
++}
++
++class Settings {
++  constructor(win, stack) {
++    this.win = win;
++    this.doc = win.document;
++    // The pages that are open, as {name, argument, scroll}.
++    this.stack = stack;
++    let { doc } = this;
++    this.title = createElement(doc, "span", "phone-screen-title");
++    this.body = createElement(doc, "div", "phone-screen-body");
++    this.root = createElement(
++      doc,
++      "div",
++      "phone-overlay phone-screen",
++      createElement(
++        doc,
++        "div",
++        "phone-screen-header",
++        this.iconButton(BROWSER_ICONS + "back.svg", "Back", () => this.back()),
++        this.title,
++        this.iconButton(GLOBAL_ICONS + "search-glass.svg", "Find a setting", () => {
++          if (this.stack.at(-1).name != "find") {
++            this.open("find", { query: "" });
++          }
++        })
++      ),
++      this.body
++    );
++    this.root.id = SCREEN_ID;
++    this.root.setAttribute("role", "dialog");
++    this.root.setAttribute("aria-label", "Settings");
++    this.root.tabIndex = -1;
++    this.root.addEventListener("contextmenu", event => event.preventDefault());
++    this.root.addEventListener("keydown", event => {
++      if (event.key == "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        this.back();
++      }
++    });
++    addSwipeBack(this.root, () => this.back());
++    this.close = this.close.bind(this);
++    win.gBrowser.tabContainer.addEventListener("TabSelect", this.close);
++    doc.body.append(this.root);
++    this.root.focus();
++    this.root.toggleAttribute("open", true);
++    this.render().catch(console.error);
++  }
++
++  close() {
++    if (this.closed) {
++      return;
++    }
++    this.closed = true;
++    let { win, doc, root } = this;
++    win.gBrowser.tabContainer.removeEventListener("TabSelect", this.close);
++    if (root.contains(doc.activeElement)) {
++      win.gBrowser.selectedBrowser.focus();
++    }
++    root.id = "";
++    root.removeAttribute("open");
++    win.setTimeout(() => root.remove(), CLOSE_MS);
++  }
++
++  /**
++   * @param {string} name
++   * @param {any} [argument] For the page.
++   * @param {string} [target] The label of a setting to show.
++   */
++  open(name, argument, target) {
++    if (this.stack.length) {
++      this.stack.at(-1).scroll = this.body.scrollTop;
++    }
++    this.stack.push({ name, argument, target, scroll: 0 });
++    this.render().catch(console.error);
++  }
++
++  back() {
++    this.stack.pop();
++    if (this.stack.length) {
++      this.render().catch(console.error);
++    } else {
++      this.close();
++    }
++  }
++
++  async render() {
++    let page = this.stack.at(-1);
++    let [title, rows] = await this[page.name](page.argument);
++    if (this.closed || this.stack.at(-1) != page) {
++      return;
++    }
++    this.title.textContent = title;
++    this.body.replaceChildren(...rows.filter(row => row));
++    this.body.scrollTop = page.scroll;
++    if (page.target) {
++      let row = [...this.body.querySelectorAll(".phone-settings-row")].find(
++        other => this.label(other) == page.target
++      );
++      page.target = null;
++      row?.scrollIntoView({ block: "center" });
++      row?.toggleAttribute("found", true);
++    }
++    this.body.querySelector("input")?.focus();
++  }
++
++  label(row) {
++    return row.querySelector(".phone-settings-text > span").textContent;
++  }
++
++  // Renders the page again after a change, at the same place.
++  refresh() {
++    this.stack.at(-1).scroll = this.body.scrollTop;
++    this.render().catch(console.error);
++  }
++
++  // Parts of a page.
++
++  iconButton(icon, label, action) {
++    let button = createElement(
++      this.doc,
++      "button",
++      "",
++      createIcon(this.doc, icon)
++    );
++    button.setAttribute("aria-label", label);
++    button.addEventListener("click", action);
++    return button;
++  }
++
++  header(text) {
++    return createElement(this.doc, "h2", "phone-settings-header", text);
++  }
++
++  note(text) {
++    return createElement(this.doc, "p", "phone-settings-note", text);
++  }
++
++  row(label, detail, action, control, controlFirst) {
++    let { doc } = this;
++    let text = createElement(
++      doc,
++      "span",
++      "phone-settings-text",
++      createElement(doc, "span", "", label)
++    );
++    if (detail) {
++      text.append(createElement(doc, "span", "phone-row-detail", detail));
++    }
++    let row = createElement(doc, "button", "phone-settings-row");
++    row.append(...[controlFirst && control, text, !controlFirst && control].filter(e => e));
++    row.addEventListener("click", () => action(row));
++    return row;
++  }
++
++  page(label, name, detail, argument) {
++    return this.row(label, detail, () => this.open(name, argument));
++  }
++
++  // A row with a button at the end.
++  item(label, detail, action, icon, iconLabel, iconAction) {
++    let row = this.row(label, detail, action ?? (() => {}));
++    let button = this.iconButton(icon, `${iconLabel}: ${label}`, iconAction);
++    button.className = "phone-settings-icon";
++    return createElement(this.doc, "div", "phone-settings-item", row, button);
++  }
++
++  removable(label, detail, action, remove) {
++    return this.item(label, detail, action, GLOBAL_ICONS + "delete.svg", "Remove", () => {
++      remove();
++      this.refresh();
++    });
++  }
++
++  choices(choices, selected, set) {
++    return this.radio(choices, selected, value => {
++      set(value);
++      this.back();
++    });
++  }
++
++  pane(label, pane, detail) {
++    return this.row(label, detail, () => this.openPane(pane));
++  }
++
++  link(label, url, detail) {
++    return this.row(label, detail, () =>
++      this.leave(() => this.win.switchToTabHavingURI(url, true))
++    );
++  }
++
++  openPane(pane) {
++    this.leave(() => this.win.openPreferences(pane, { ownPage: true }));
++  }
++
++  // Opens one of Firefox's own pages. Going back from it comes back here.
++  async leave(open) {
++    let { win, stack } = this;
++    let { gBrowser } = win;
++    stack.at(-1).scroll = this.body.scrollTop;
++    let from = gBrowser.selectedTab;
++    this.close();
++    // Firefox would use an empty tab for it, and then there is no way back.
++    let own = null;
++    if (from.isEmpty) {
++      own = gBrowser.addTrustedTab("about:blank");
++      gBrowser.selectedTab = own;
++    }
++    await open();
++    if (own && own != gBrowser.selectedTab) {
++      gBrowser.removeTab(own);
++    }
++    if (gBrowser.selectedTab != from) {
++      lazy.PhoneBack.setReturn(gBrowser.selectedTab, () =>
++        PhoneSettings.show(win, stack)
++      );
++    }
++  }
++
++  toggle(label, detail, checked, set) {
++    let control = createElement(this.doc, "span", "phone-switch");
++    let row = this.row(
++      label,
++      detail,
++      () => {
++        checked = !checked;
++        row.setAttribute("aria-checked", checked);
++        set(checked);
++      },
++      control
++    );
++    row.setAttribute("role", "switch");
++    row.setAttribute("aria-checked", checked);
++    return row;
++  }
++
++  prefToggle(label, pref, detail) {
++    return this.toggle(label, detail, prefs.getBoolPref(pref, false), value =>
++      prefs.setBoolPref(pref, value)
++    );
++  }
++
++  radio(choices, selected, set) {
++    let { doc } = this;
++    let group = createElement(doc, "div", "phone-settings-group");
++    group.setAttribute("role", "radiogroup");
++    for (let [value, label, detail] of choices) {
++      let row = this.row(
++        label,
++        detail,
++        () => {
++          for (let other of group.children) {
++            other.setAttribute("aria-checked", other == row);
++          }
++          set(value);
++        },
++        createElement(doc, "span", "phone-radio"),
++        true
++      );
++      row.setAttribute("role", "radio");
++      row.setAttribute("aria-checked", value == selected);
++      group.append(row);
++    }
++    return group;
++  }
++
++  // The pages. Each returns its title and its rows.
++
++  async main() {
++    let state = lazy.UIState.get();
++    let signedOut = state.status == lazy.UIState.STATUS_NOT_CONFIGURED;
++    let engine = await lazy.SearchService.getDefault().catch(console.error);
++    let tracking = prefs.getCharPref(PREF_TRACKING, "standard");
++    return [
++      "Settings",
++      [
++        this.header("Account"),
++        signedOut
++          ? this.row("Sign in", "Sync tabs, bookmarks, passwords and more", () => {
++              this.close();
++              this.win.gSync.openFxAEmailFirstPage("preferences");
++            })
++          : this.page(
++              state.displayName || state.email,
++              "account",
++              "Manage what you back up and sync"
++            ),
++        this.header("General"),
++        this.page("Search", "search", engine?.name),
++        this.page(
++          "Tabs",
++          "tabs",
++          prefs.getIntPref(PREF_STARTUP, 3) == 3
++            ? "Open your last tabs"
++            : "Open on the home page"
++        ),
++        this.page("Homepage", "homepage"),
++        this.page("Customize", "customize", "Theme, address bar and sizes"),
++        this.link("Passwords", "about:logins"),
++        this.page("Autofill", "autofill"),
++        this.page("Accessibility", "accessibility"),
++        this.page(
++          "Language",
++          "languages",
++          languageNames([Services.locale.appLocaleAsBCP47])[0]
++        ),
++        this.page("Translations", "translations"),
++        this.page("AI controls", "ai"),
++        this.header("Privacy and security"),
++        this.page("Tracking protection", "tracking", TRACKING[tracking]),
++        this.prefToggle(
++          "HTTPS-only mode",
++          "dom.security.https_only_mode",
++          "Always use a secure connection"
++        ),
++        this.page("Delete browsing data", "clearData"),
++        this.page("Site permissions", "permissions"),
++        this.pane("More privacy settings", "panePrivacy"),
++        this.header("Advanced"),
++        this.link("Extensions", "about:addons"),
++        this.page("Downloads", "downloads"),
++        this.page("All settings", "everything", "Everything Firefox has"),
++        this.header("About"),
++        this.row("Report a problem or an idea", "On GitHub", () => {
++          this.close();
++          this.win.openTrustedLinkIn(ISSUES_URL, "tab");
++        }),
++        this.row(
++          "About Firefish",
++          `Based on Firefox ${Services.appinfo.version}`,
++          () => {
++            this.close();
++            this.win.openTrustedLinkIn(SOURCE_URL, "tab");
++          }
++        ),
++      ],
++    ];
++  }
++
++  async find(state) {
++    let found = [];
++    for (let name of FIND_PAGES) {
++      let [title, rows] = await this[name]();
++      let page = createElement(this.doc, "div", "", ...rows.filter(row => row));
++      for (let row of page.querySelectorAll(".phone-settings-row")) {
++        if (row.parentNode.className != "phone-settings-item") {
++          let detail = row.querySelector(".phone-row-detail")?.textContent ?? "";
++          found.push({ name, title, label: this.label(row), detail });
++        }
++      }
++    }
++    for (let [pane, label] of PANES) {
++      found.push({ pane, title: "All settings", label, detail: "" });
++    }
++    let results = createElement(this.doc, "div", "");
++    let input = createElement(this.doc, "input", "phone-settings-find");
++    input.type = "text";
++    input.placeholder = "Find a setting";
++    input.value = state.query;
++    let show = () => {
++      state.query = input.value;
++      let words = input.value.toLowerCase().split(/\s+/).filter(word => word);
++      let matches = !words.length
++        ? []
++        : found.filter(({ title, label, detail }) => {
++            let text = `${label} ${detail} ${title}`.toLowerCase();
++            return words.every(word => text.includes(word));
++          });
++      // Those with the words in their name first.
++      let inLabel = ({ label }) =>
++        words.every(word => label.toLowerCase().includes(word));
++      matches = [
++        ...matches.filter(inLabel),
++        ...matches.filter(match => !inLabel(match)),
++      ];
++      results.replaceChildren(
++        ...matches.slice(0, 40).map(({ name, pane, title, label }) =>
++          this.row(label, title, () =>
++            pane ? this.openPane(pane) : this.open(name, undefined, label)
++          )
++        )
++      );
++      if (words.length) {
++        results.append(
++          this.pane("Look in the settings of Firefox", undefined, "For everything that is not here")
++        );
++      }
++    };
++    input.addEventListener("input", show);
++    show();
++    return ["Find a setting", [input, results]];
++  }
++
++  async searchEngines() {
++    let service = lazy.SearchService;
++    let [engines, current] = await Promise.all([
++      service.getVisibleEngines(),
++      service.getDefault(),
++    ]);
++    return [
++      "Search engines",
++      [
++        this.note("You can choose these for one search in the address bar."),
++        ...engines.map(engine => {
++          let toggle = this.toggle(
++            engine.name,
++            engine == current ? "Your search engine" : "",
++            !engine.hideOneOffButton,
++            value => {
++              engine.hideOneOffButton = !value;
++            }
++          );
++          if (engine == current) {
++            return toggle;
++          }
++          let remove = this.iconButton(
++            GLOBAL_ICONS + "delete.svg",
++            `Remove: ${engine.name}`,
++            async () => {
++              remove.disabled = true;
++              await service
++                .removeEngine(engine, service.CHANGE_REASON.USER)
++                .catch(console.error);
++              this.refresh();
++            }
++          );
++          remove.className = "phone-settings-icon";
++          return createElement(this.doc, "div", "phone-settings-item", toggle, remove);
++        }),
++        this.row("Bring back removed engines", "Those that Firefish comes with", () => {
++          service.restoreDefaultEngines();
++          this.refresh();
++        }),
++        this.pane("Add a search engine", "paneSearch"),
++      ],
++    ];
++  }
++
++  everything() {
++    return [
++      "All settings",
++      [
++        ...PANES.map(([pane, label]) => this.pane(label, pane)),
++      ],
++    ];
++  }
++
++  account() {
++    let state = lazy.UIState.get();
++    let { gSync } = this.win;
++    if (state.status != lazy.UIState.STATUS_SIGNED_IN || !state.syncEnabled) {
++      // Signing in again, or the first choice of what to sync.
++      return [
++        "Account",
++        [
++          this.note(state.email ?? ""),
++          this.pane("Finish setting up sync", "paneSync"),
++        ],
++      ];
++    }
++    let signOut = false;
++    return [
++      "Account",
++      [
++        this.note(state.email),
++        this.row("Manage account", "On the website of Mozilla", () => {
++          this.close();
++          gSync.openFxAManagePage("preferences");
++        }),
++        this.row(
++          "Sync now",
++          state.lastSync
++            ? `Last time: ${new Date(state.lastSync).toLocaleString()}`
++            : "",
++          () => {
++            gSync.doSync();
++            showToast(this.win, "Syncing");
++          }
++        ),
++        this.header("What to sync"),
++        ...ENGINES.filter(([engine]) =>
++          prefs.getBoolPref(`services.sync.engine.${engine}.available`, true)
++        ).map(([engine, label]) =>
++          this.toggle(
++            label,
++            "",
++            prefs.getBoolPref(`services.sync.engine.${engine}`, false),
++            value => {
++              prefs.setBoolPref(`services.sync.engine.${engine}`, value);
++              lazy.Weave.Service.queueSync("cwts");
++            }
++          )
++        ),
++        this.header("This phone"),
++        this.pane("Device name and other devices", "paneSync"),
++        this.row("Sign out", "Your data stays on this phone", async row => {
++          if (!signOut) {
++            signOut = true;
++            row.querySelector(".phone-settings-text > span").textContent =
++              "Tap again to sign out";
++            return;
++          }
++          row.disabled = true;
++          await gSync.disconnect({ confirm: false });
++          showToast(this.win, "Signed out");
++          if (!this.closed && this.stack.at(-1).name == "account") {
++            this.back();
++          }
++        }),
++      ],
++    ];
++  }
++
++  homepage() {
++    let shown = pref => prefs.getBoolPref(HOME + pref, false);
++    return [
++      "Homepage",
++      [
++        this.header("Show on the home page"),
++        this.toggle("Firefish logo", "", !shown("hideLogo"), value =>
++          prefs.setBoolPref(HOME + "hideLogo", !value)
++        ),
++        this.prefToggle("Search", HOME + "showSearch"),
++        this.prefToggle("Shortcuts", HOME + "feeds.topsites", "Sites you visit often or pinned"),
++        shown("widgets.system.enabled") &&
++          this.prefToggle("Widgets", HOME + "widgets.enabled"),
++        shown("system.showWeather") &&
++          this.prefToggle("Weather", HOME + "showWeather"),
++        shown("feeds.system.topstories") &&
++          this.prefToggle("Stories", HOME + "feeds.section.topstories"),
++        this.prefToggle(
++          "Recent activity",
++          HOME + "feeds.section.highlights",
++          "Pages you visited or saved lately"
++        ),
++        this.header("Shortcuts"),
++        this.radio(
++          [
++            [1, "1 row"],
++            [2, "2 rows"],
++            [3, "3 rows"],
++            [4, "4 rows"],
++          ],
++          prefs.getIntPref(HOME + "topSitesRows", 1),
++          value => prefs.setIntPref(HOME + "topSitesRows", value)
++        ),
++        this.pane("More options", "paneHome", "Wallpaper, or another page as the home page"),
++      ],
++    ];
++  }
++
++  autofill() {
++    return [
++      "Autofill",
++      [
++        this.header("Passwords"),
++        this.prefToggle("Ask to save passwords", "signon.rememberSignons"),
++        this.prefToggle("Fill in usernames and passwords", "signon.autofillForms"),
++        this.prefToggle("Suggest strong passwords", "signon.generation.enabled"),
++        this.prefToggle(
++          "Warn about leaked passwords",
++          "signon.management.page.breach-alerts.enabled"
++        ),
++        this.link("Saved passwords", "about:logins"),
++        this.header("Addresses and payment methods"),
++        this.prefToggle(
++          "Save and fill in addresses",
++          "extensions.formautofill.addresses.enabled"
++        ),
++        this.prefToggle(
++          "Save and fill in payment methods",
++          "extensions.formautofill.creditCards.enabled"
++        ),
++        this.pane(
++          "More options",
++          "panePasswordsAutofill",
++          "Saved addresses and cards, and a primary password"
++        ),
++      ],
++    ];
++  }
++
++  async accessibility() {
++    let zoom = Math.round((await this.win.ZoomUI.getGlobalValue()) * 100);
++    return [
++      "Accessibility",
++      [
++        this.page("Zoom of web pages", "zoom", `${zoom}%`, zoom),
++        this.toggle(
++          "Zoom text only",
++          "Pictures keep their size",
++          !prefs.getBoolPref("browser.zoom.full", true),
++          value => prefs.setBoolPref("browser.zoom.full", !value)
++        ),
++        this.prefToggle("Always underline links", "layout.css.always_underline_links"),
++        this.prefToggle("Smooth scrolling", "general.smoothScroll"),
++        this.prefToggle(
++          "Stop pages from reloading by themselves",
++          "accessibility.blockautorefresh"
++        ),
++        this.header("Colors of web pages"),
++        this.radio(
++          [
++            [0, "Automatic"],
++            [1, "Always those of the page"],
++            [2, "Always your own", "Choose them under Fonts and colors"],
++          ],
++          prefs.getIntPref("browser.display.document_color_use", 0),
++          value => prefs.setIntPref("browser.display.document_color_use", value)
++        ),
++        this.pane("Fonts and colors", "paneAccessibility"),
++      ],
++    ];
++  }
++
++  zoom(current) {
++    let values = ZOOM.includes(current)
++      ? ZOOM
++      : [...ZOOM, current].sort((a, b) => a - b);
++    return [
++      "Zoom of web pages",
++      [
++        this.choices(
++          values.map(value => [value, `${value}%`]),
++          current,
++          value =>
++            Cc["@mozilla.org/content-pref/service;1"]
++              .getService(Ci.nsIContentPrefService2)
++              .setGlobal(
++                this.win.FullZoom.name,
++                value / 100,
++                Cu.createLoadContext(),
++                { handleCompletion: () => this.refresh() }
++              )
++        ),
++      ],
++    ];
++  }
++
++  languages() {
++    let codes = prefList(PREF_LANGUAGES);
++    let names = languageNames(codes);
++    let set = list => prefs.setStringPref(PREF_LANGUAGES, list.join(","));
++    return [
++      "Language",
++      [
++        this.page(
++          "Language of Firefish",
++          "appLanguage",
++          languageNames([Services.locale.appLocaleAsBCP47])[0]
++        ),
++        this.header("Languages for web pages"),
++        this.note("Sites use the first one they have. Tap a language to put it first."),
++        ...codes.map((code, i) => {
++          let others = codes.filter(other => other != code);
++          let first = () => {
++            set([code, ...others]);
++            this.refresh();
++          };
++          return others.length
++            ? this.removable(names[i], code, first, () => set(others))
++            : this.row(names[i], code, () => {});
++        }),
++        this.page("Add a language", "addLanguage"),
++      ],
++    ];
++  }
++
++  async appLanguage() {
++    let installed = await lazy.LangPackMatcher.getAvailableLocales();
++    let packs = [];
++    try {
++      packs = (await lazy.LangPackMatcher.mockable.getAvailableLangpacks()) ?? [];
++    } catch (e) {
++      // No connection.
++      console.error(e);
++    }
++    packs = new Map(packs.map(pack => [pack.target_locale, pack]));
++    let codes = [...new Set([...installed, ...packs.keys()])];
++    let names = Services.intl.getLocaleDisplayNames(undefined, codes, {
++      preferNative: true,
++    });
++    let choices = codes
++      .map((code, i) => [
++        code,
++        names[i],
++        installed.includes(code) ? "" : "Will be downloaded",
++      ])
++      .sort((a, b) => a[1].localeCompare(b[1]));
++    return [
++      "Language of Firefish",
++      [
++        this.note("The menus and settings made for the phone are only in English for now."),
++        this.radio(choices, Services.locale.appLocaleAsBCP47, async code => {
++          if (!installed.includes(code)) {
++            showToast(this.win, "Downloading");
++            let done = await lazy.LangPackMatcher.ensureLangPackInstalled(
++              packs.get(code),
++              "about:preferences"
++            ).catch(console.error);
++            if (!done) {
++              showToast(this.win, "The language could not be downloaded");
++              this.refresh();
++              return;
++            }
++          }
++          Services.locale.requestedLocales = [...new Set([code, "en-US"])];
++          showToast(this.win, "Language changed");
++        }),
++      ],
++    ];
++  }
++
++  addLanguage() {
++    let used = prefList(PREF_LANGUAGES).map(code => code.toLowerCase());
++    let codes = [];
++    let bundle = Services.strings.createBundle(
++      "resource://gre/res/language.properties"
++    );
++    for (let { key, value } of bundle.getSimpleEnumeration()) {
++      let [code, property] = key.split(".");
++      if (property == "accept" && value == "true" && !used.includes(code.toLowerCase())) {
++        codes.push(code);
++      }
++    }
++    let names = languageNames(codes);
++    return [
++      "Add a language",
++      codes
++        .map((code, i) => [names[i], code])
++        .sort((a, b) => a[0].localeCompare(b[0]))
++        .map(([name, code]) =>
++          this.row(name, code, () => {
++            prefs.setStringPref(
++              PREF_LANGUAGES,
++              [...prefList(PREF_LANGUAGES), code].join(",")
++            );
++            this.back();
++          })
++        ),
++    ];
++  }
++
++  translations() {
++    let languages = kind => count(prefList(PREF_TRANSLATE[kind]).length, "language", "languages");
++    return [
++      "Translations",
++      [
++        this.prefToggle(
++          "Offer to translate pages",
++          "browser.translations.automaticallyPopup"
++        ),
++        this.page("Always translate", "translateLanguages", languages("always"), "always"),
++        this.page("Never translate", "translateLanguages", languages("never"), "never"),
++        this.page(
++          "Never translate these sites",
++          "translateSites",
++          count(
++            lazy.TranslationsParent.listNeverTranslateSites().length,
++            "site",
++            "sites"
++          )
++        ),
++        this.page(
++          "Downloaded languages",
++          "translateDownloads",
++          "To translate faster, and without a connection"
++        ),
++      ],
++    ];
++  }
++
++  // The languages that can be translated, as [code, name].
++  async translatable() {
++    let supported = await lazy.TranslationsParent.getSupportedLanguages();
++    return lazy.TranslationsParent.getLanguageList(supported).map(
++      ({ langTag, displayName }) => [langTag, displayName]
++    );
++  }
++
++  translateLanguages(kind) {
++    let pref = PREF_TRANSLATE[kind];
++    let codes = prefList(pref);
++    let names = languageNames(codes);
++    return [
++      kind == "always" ? "Always translate" : "Never translate",
++      [
++        !codes.length && this.note("No languages yet."),
++        ...codes.map((code, i) =>
++          this.removable(names[i], "", null, () =>
++            lazy.TranslationsParent.removeLangTagFromPref(code, pref)
++          )
++        ),
++        this.page("Add a language", "addTranslateLanguage", "", kind),
++      ],
++    ];
++  }
++
++  async addTranslateLanguage(kind) {
++    let used = prefList(PREF_TRANSLATE[kind]);
++    let other = PREF_TRANSLATE[kind == "always" ? "never" : "always"];
++    return [
++      "Add a language",
++      (await this.translatable())
++        .filter(([code]) => !used.includes(code))
++        .map(([code, name]) =>
++          this.row(name, "", () => {
++            lazy.TranslationsParent.addLangTagToPref(code, PREF_TRANSLATE[kind]);
++            lazy.TranslationsParent.removeLangTagFromPref(code, other);
++            this.back();
++          })
++        ),
++    ];
++  }
++
++  translateSites() {
++    let sites = lazy.TranslationsParent.listNeverTranslateSites();
++    return [
++      "Never translate these sites",
++      [
++        !sites.length &&
++          this.note("No sites yet. You add one in the translation menu of a page."),
++        ...sites.map(site =>
++          this.removable(site, "", null, () =>
++            lazy.TranslationsParent.setNeverTranslateSiteByOrigin(false, site)
++          )
++        ),
++      ],
++    ];
++  }
++
++  async translateDownloads() {
++    let { TranslationsParent } = lazy;
++    let languages = await Promise.all(
++      (await this.translatable()).map(async ([code, name]) => [
++        code,
++        name,
++        await TranslationsParent.hasAllFilesForLanguage(code),
++      ])
++    );
++    let row = ([code, name, downloaded]) =>
++      this.item(
++        name,
++        downloaded ? "Downloaded" : "",
++        null,
++        downloaded
++          ? GLOBAL_ICONS + "delete.svg"
++          : BROWSER_ICONS + "downloads/downloads.svg",
++        downloaded ? "Remove" : "Download",
++        async event => {
++          event.currentTarget.disabled = true;
++          showToast(this.win, `${downloaded ? "Removing" : "Downloading"} ${name}`);
++          try {
++            if (downloaded) {
++              await TranslationsParent.deleteLanguageFiles(code);
++            } else {
++              await TranslationsParent.downloadLanguageFiles(code);
++              showToast(this.win, `${name} is downloaded`);
++            }
++          } catch (e) {
++            console.error(e);
++            showToast(this.win, `That did not work for ${name}`);
++          }
++          if (!this.closed && this.stack.at(-1).name == "translateDownloads") {
++            this.refresh();
++          }
++        }
++      );
++    return ["Downloaded languages", languages.map(row)];
++  }
++
++  ai() {
++    let blocked = prefs.getStringPref(PREF_AI + "default", "available") == "blocked";
++    // The same as in aiFeatures.mjs.
++    let set = async (feature, name, on) => {
++      if (feature.isManagedByPolicy) {
++        return;
++      }
++      if (on) {
++        prefs.clearUserPref(PREF_AI + name);
++        await feature.makeAvailable();
++      } else {
++        prefs.setStringPref(PREF_AI + name, "blocked");
++        await feature.block();
++      }
++    };
++    return [
++      "AI controls",
++      [
++        this.note("These run on your phone. Nothing is sent to an AI service."),
++        ...AI_FEATURES.filter(([, , , module]) => lazy[module].isAllowed).map(
++          ([name, label, detail, module]) => {
++            let state = prefs.getStringPref(PREF_AI + name, "default");
++            return this.toggle(
++              label,
++              detail,
++              state != "blocked" &&
++                !(state == "default" && blocked) &&
++                !lazy[module].isBlocked,
++              value => set(lazy[module], name, value).catch(console.error)
++            );
++          }
++        ),
++        this.pane("More options", "paneAi", "Block all AI, and features that use the internet"),
++      ],
++    ];
++  }
++
++  // Like [label, values], with the current value first in the preference.
++  permissionChoices(type) {
++    switch (type) {
++      case "autoplay-media":
++        return [
++          [0, "Allow audio and video"],
++          [1, "Block audio"],
++          [5, "Block audio and video"],
++        ];
++      case "popup":
++        return [
++          [true, "Blocked"],
++          [false, "Allowed"],
++        ];
++      default:
++        return [
++          [0, "Ask to allow"],
++          [2, "Blocked"],
++        ];
++    }
++  }
++
++  permissionValue(type, pref) {
++    return type == "popup"
++      ? prefs.getBoolPref(pref, true)
++      : prefs.getIntPref(pref, 0);
++  }
++
++  permissions() {
++    return [
++      "Site permissions",
++      [
++        ...PERMISSIONS.map(([type, label, pref]) =>
++          this.page(
++            label,
++            "permission",
++            this.permissionChoices(type).find(
++              ([value]) => value == this.permissionValue(type, pref)
++            )?.[1],
++            type
++          )
++        ),
++        this.pane("More options", "panePermissionsData", "Other permissions, and data for Mozilla"),
++      ],
++    ];
++  }
++
++  permission(type) {
++    let [, title, pref] = PERMISSIONS.find(([other]) => other == type);
++    let { perms } = Services;
++    let sites = perms
++      .getAllByTypes([type])
++      .filter(({ principal }) => principal.isContentPrincipal)
++      .sort((a, b) => a.principal.origin.localeCompare(b.principal.origin));
++    let states = {
++      [perms.ALLOW_ACTION]: "Allowed",
++      [perms.DENY_ACTION]: "Blocked",
++      [perms.PROMPT_ACTION]: "Ask every time",
++      // Of autoplay: also without sound.
++      5: "Blocked",
++    };
++    return [
++      title,
++      [
++        this.radio(
++          this.permissionChoices(type),
++          this.permissionValue(type, pref),
++          value =>
++            type == "popup"
++              ? prefs.setBoolPref(pref, value)
++              : prefs.setIntPref(pref, value)
++        ),
++        this.header("Other choice for these sites"),
++        !sites.length && this.note("No sites yet."),
++        ...sites.map(permission =>
++          this.removable(
++            permission.principal.origin,
++            states[permission.capability],
++            null,
++            () => perms.removePermission(permission)
++          )
++        ),
++      ],
++    ];
++  }
++
++  downloads() {
++    return [
++      "Downloads",
++      [
++        this.toggle(
++          "Ask where to save files",
++          "",
++          !prefs.getBoolPref("browser.download.useDownloadDir", true),
++          value => prefs.setBoolPref("browser.download.useDownloadDir", !value)
++        ),
++        this.prefToggle(
++          "Ask what to do with new kinds of files",
++          "browser.download.always_ask_before_handling_new_types"
++        ),
++        this.toggle(
++          "Delete private downloads",
++          "When you close the private tabs",
++          prefs.getBoolPref("browser.download.deletePrivate", false),
++          value => {
++            prefs.setBoolPref("browser.download.enableDeletePrivate", true);
++            prefs.setBoolPref("browser.download.deletePrivate", value);
++          }
++        ),
++        this.pane("More options", "paneDownloads", "The folder, and which app opens a file"),
++      ],
++    ];
++  }
++
++  async search() {
++    let service = lazy.SearchService;
++    let [engines, current] = await Promise.all([
++      service.getVisibleEngines(),
++      service.getDefault(),
++    ]);
++    return [
++      "Search",
++      [
++        this.header("Search engine"),
++        this.radio(
++          engines.map(engine => [engine.id, engine.name]),
++          current?.id,
++          id =>
++            service
++              .setDefault(
++                engines.find(engine => engine.id == id),
++                service.CHANGE_REASON.USER
++              )
++              .catch(console.error)
++        ),
++        this.page("Manage search engines", "searchEngines"),
++        this.header("Address bar"),
++        this.toggle(
++          "Show search suggestions",
++          "What you type is sent to the search engine",
++          prefs.getBoolPref("browser.search.suggest.enabled", true) &&
++            prefs.getBoolPref("browser.urlbar.suggest.searches", true),
++          value => {
++            prefs.setBoolPref("browser.search.suggest.enabled", value);
++            prefs.setBoolPref("browser.urlbar.suggest.searches", value);
++          }
++        ),
++        this.prefToggle("Search history", "browser.urlbar.suggest.history"),
++        this.prefToggle("Search bookmarks", "browser.urlbar.suggest.bookmark"),
++        this.prefToggle("Search open tabs", "browser.urlbar.suggest.openpage"),
++      ],
++    ];
++  }
++
++  tabs() {
++    return [
++      "Tabs",
++      [
++        this.header("When Firefish opens"),
++        this.radio(
++          [
++            [3, "Open your last tabs"],
++            [1, "Open on the home page"],
++          ],
++          prefs.getIntPref(PREF_STARTUP, 3) == 3 ? 3 : 1,
++          value => prefs.setIntPref(PREF_STARTUP, value)
++        ),
++        this.pane("More tab settings", "paneTabsBrowsing"),
++      ],
++    ];
++  }
++
++  customize() {
++    let setPref = pref => value => prefs.setStringPref(pref, value);
++    return [
++      "Customize",
++      [
++        this.header("Theme"),
++        this.radio(THEMES, currentTheme(), setPref(PREF_THEME)),
++        this.header("Address bar location"),
++        this.radio(
++          [
++            [false, "Top"],
++            [true, "Bottom"],
++          ],
++          prefs.getBoolPref(PREF_BOTTOM, false),
++          value => prefs.setBoolPref(PREF_BOTTOM, value)
++        ),
++        this.header("Address bar"),
++        this.toggle(
++          "Hide while scrolling down",
++          "",
++          prefs.getStringPref(PREF_AUTOHIDE, "never") == "always",
++          value => prefs.setStringPref(PREF_AUTOHIDE, value ? "always" : "never")
++        ),
++        this.prefToggle("Show an extensions button", PREF_EXTENSIONS),
++        this.header("Display size"),
++        this.note("The size of everything, also of web pages."),
++        this.radio(
++          DISPLAY_SIZES,
++          prefs.getStringPref(PREF_DISPLAY_SIZE, "auto"),
++          setPref(PREF_DISPLAY_SIZE)
++        ),
++        this.header("Text size"),
++        this.note("Only for the address bar and the menus."),
++        this.radio(
++          TEXT_SIZES,
++          prefs.getStringPref(PREF_TEXT_SIZE, "auto"),
++          setPref(PREF_TEXT_SIZE)
++        ),
++      ],
++    ];
++  }
++
++  tracking() {
++    let current = prefs.getCharPref(PREF_TRACKING, "standard");
++    let choices = [
++      ["standard", "Standard", "Pages load normally, and fewer trackers follow you"],
++      ["strict", "Strict", "Stronger protection, but some sites may break"],
++    ];
++    if (current == "custom") {
++      choices.push(["custom", "Custom", "What you chose in the privacy settings"]);
++    }
++    return [
++      "Tracking protection",
++      [
++        this.radio(choices, current, value =>
++          prefs.setCharPref(PREF_TRACKING, value)
++        ),
++        this.pane("Custom protection", "panePrivacy"),
++      ],
++    ];
++  }
++
++  clearData() {
++    let items = new Set(["browsingHistoryAndDownloads", "cookiesAndStorage", "cache"]);
++    let item = (label, detail, name) =>
++      this.toggle(label, detail, true, value => {
++        items[value ? "add" : "delete"](name);
++        button.disabled = !items.size;
++      });
++    let confirm = false;
++    let button = createElement(
++      this.doc,
++      "button",
++      "phone-settings-button",
++      "Delete browsing data"
++    );
++    button.addEventListener("click", async () => {
++      if (!confirm) {
++        confirm = true;
++        button.textContent = "Tap again to delete";
++        return;
++      }
++      button.disabled = true;
++      try {
++        await lazy.Sanitizer.sanitize([...items], { ignoreTimespan: true });
++        showToast(this.win, "Browsing data deleted");
++        if (!this.closed && this.stack.at(-1).name == "clearData") {
++          this.back();
++        }
++      } catch (e) {
++        console.error(e);
++        showToast(this.win, "Not everything could be deleted");
++      }
++    });
++    return [
++      "Delete browsing data",
++      [
++        item("History", "Visited pages and the list of downloads", "browsingHistoryAndDownloads"),
++        item("Cookies and site data", "You will be signed out of most sites", "cookiesAndStorage"),
++        item("Cached images and files", "Frees up space", "cache"),
++        button,
++        this.pane("More options", "panePrivacy"),
++      ],
++    ];
++  }
++}
++
++export const PhoneSettings = {
++  _screens: new WeakMap(),
++
++  /**
++   * Shows the page that is here instead of one of Firefox's own.
++   *
++   * @param {Window} win
++   * @param {string} [pane] As for openPreferences().
++   * @returns {boolean} Whether there is one.
++   */
++  showPane(win, pane = "general") {
++    let name = pane.replace(/^pane./, start => start[4].toLowerCase());
++    let [category] = name.split("-");
++    if (category == "sync") {
++      let { status, syncEnabled } = lazy.UIState.get();
++      if (status == lazy.UIState.STATUS_NOT_CONFIGURED) {
++        win.gSync.openFxAEmailFirstPage("preferences");
++        return true;
++      }
++      if (status != lazy.UIState.STATUS_SIGNED_IN || !syncEnabled) {
++        return false;
++      }
++      this.show(win, "account");
++      return true;
++    }
++    let page = PAGE_FOR_PANE[name] ?? PAGE_FOR_PANE[category];
++    if (page) {
++      this.show(win, page);
++    }
++    return !!page;
++  },
++
++  /**
++   * @param {Window} win
++   * @param {string|object[]} [page] One of the pages of Settings, or the pages
++   *   that were open.
++   */
++  show(win, page = "main") {
++    let screen = this._screens.get(win);
++    if (!screen || screen.closed) {
++      let stack = Array.isArray(page) ? page : [{ name: page, scroll: 0 }];
++      this._screens.set(win, new Settings(win, stack));
++    }
 +  },
 +};
 diff --git a/browser/components/customizableui/PhoneSwipeHistory.sys.mjs b/browser/components/customizableui/PhoneSwipeHistory.sys.mjs
@@ -20155,10 +23074,10 @@ index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..38f7dad164f0bb6c72eaa97a1075ce7a59ecfd82
+index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4ca1ba82d4
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,940 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -20177,6 +23096,8 @@ index 0000000000000000000000000000000000000000..38f7dad164f0bb6c72eaa97a1075ce7a
 +import { PhoneBack } from "moz-src:///browser/components/customizableui/PhoneBack.sys.mjs";
 +import { PhonePreviews } from "moz-src:///browser/components/customizableui/PhonePreviews.sys.mjs";
 +import { PhoneProgress } from "moz-src:///browser/components/customizableui/PhoneProgress.sys.mjs";
++import { PhoneScale } from "moz-src:///browser/components/customizableui/PhoneScale.sys.mjs";
++import { PhoneSettings } from "moz-src:///browser/components/customizableui/PhoneSettings.sys.mjs";
 +
 +const lazy = {};
 +
@@ -20572,7 +23493,7 @@ index 0000000000000000000000000000000000000000..38f7dad164f0bb6c72eaa97a1075ce7a
 +      ),
 +      this.menuRow(GLOBAL_ICONS + "settings.svg", "Tab settings", () => {
 +        this.close();
-+        win.openPreferences("paneGeneral");
++        PhoneSettings.show(win, "tabs");
 +      }),
 +      closeAll
 +    );
@@ -21077,6 +23998,7 @@ index 0000000000000000000000000000000000000000..38f7dad164f0bb6c72eaa97a1075ce7a
 +      PhonePreviews.init(win);
 +      PhoneAddressBar.init(win);
 +      PhoneProgress.init(win);
++      PhoneScale.init(win);
 +      new AddressBarTap(win);
 +      new AddressBarSwipe(win);
 +    }
@@ -21117,10 +24039,10 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
        this.hide();
      } else if (this.panel.state == "closed") {
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a0b1a3b5a5d4d5fe3120d3af08119310864ad86c 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..01eb525227040a3b80bdd428bc3683fbf402db34 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,20 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,23 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
@@ -21136,6 +24058,9 @@ index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..a0b1a3b5a5d4d5fe3120d3af08119310
 +    "PhonePreviews.sys.mjs",
 +    "PhoneProgress.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
++    "PhoneScale.sys.mjs",
++    "PhoneSelectionBar.sys.mjs",
++    "PhoneSettings.sys.mjs",
 +    "PhoneSwipeHistory.sys.mjs",
 +    "PhoneTabs.sys.mjs",
      "SearchWidgetTracker.sys.mjs",
@@ -21433,6 +24358,36 @@ index ccec0d52940e7437847ccd26196fd85fcbef7443..521377f71a20e8e16f127497a3e06ebd
          // Initialize other panes in an idle callback.
          window.requestIdleCallback(() => this.initializeCategories());
        });
+diff --git a/browser/components/preferences/preferences.js b/browser/components/preferences/preferences.js
+index 3d1fb3e7de7a0e8e42155cc12170c8c8fbe141f5..943091406ab7f0d6b987b805ab1c28bf54975dc7 100644
+--- a/browser/components/preferences/preferences.js
++++ b/browser/components/preferences/preferences.js
+@@ -569,6 +569,13 @@ function register_module(categoryName, categoryObject) {
+ document.addEventListener("DOMContentLoaded", init_all, { once: true });
+ 
+ function init_all() {
++  // Firefish: on a phone there is no list of categories next to the page.
++  document
++    .getElementById("phone-back")
++    .addEventListener("click", () =>
++      window.browsingContext.topChromeWindow.BrowserCommands.back()
++    );
++
+   Preferences.forceEnableInstantApply();
+ 
+   // Asks Preferences to queue an update of the attribute values of
+diff --git a/browser/components/preferences/preferences.xhtml b/browser/components/preferences/preferences.xhtml
+index 981ba1075751627481fa181416a21f90bbabba28..ab792efea58a51e72dedd34e0d4da38c76ce6f05 100644
+--- a/browser/components/preferences/preferences.xhtml
++++ b/browser/components/preferences/preferences.xhtml
+@@ -233,6 +233,7 @@
+             data-l10n-id="tls-key-logging-notice-nav"
+             support-page="sslkeylogfile-warning"
+           />
++          <html:button id="phone-back" class="ghost-button" aria-label="Back"/>
+           <html:moz-input-search
+             id="searchInput"
+             data-l10n-id="search-input-box2"
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
 index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429289657f2 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs
@@ -22087,10 +25042,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8dc53da9aa
+index 0000000000000000000000000000000000000000..0a3dcb1694fa3388334bdbecc5da9484a28e0c21
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1566 @@
+@@ -0,0 +1,1806 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -22528,6 +25483,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +  }
 +
 +  #nav-bar:has(#urlbar[focused]) > #nav-bar-customization-target > toolbarbutton,
++  #nav-bar:has(#urlbar[focused]) > #unified-extensions-button,
 +  #nav-bar:has(#urlbar[focused]) > #PanelUI-button {
 +    display: none;
 +  }
@@ -22607,7 +25563,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +
 +/* The extensions button shows itself while a panel hangs off it, and stays for
 + * a while. Keep it as an anchor without taking room in the one-row toolbar. */
-+@media -moz-pref("browser.window.phone-layout") {
++@media -moz-pref("browser.window.phone-layout") and (not -moz-pref("extensions.unifiedExtensions.button.always_visible")) {
 +  #nav-bar #unified-extensions-button {
 +    flex: 0 0 0;
 +    width: 0;
@@ -22635,7 +25591,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    inset: 0;
 +    z-index: 2147483000;
 +    color: var(--phone-text);
-+    font-size: 19px;
++    font-size: calc(16px * var(--phone-text-scale, 1));
 +    user-select: none;
 +    -moz-window-dragging: no-drag;
 +
@@ -22745,7 +25701,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    border-radius: 14px;
 +    background: light-dark(#15141a, #fbfbfe);
 +    color: light-dark(#fbfbfe, #15141a);
-+    font-size: 16px;
++    font-size: calc(14px * var(--phone-text-scale, 1));
 +    display: flex;
 +    align-items: center;
 +
@@ -22805,7 +25761,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +
 +    > .phone-screen-title {
 +      flex: 1;
-+      font-size: 22px;
++      font-size: calc(22px * var(--phone-text-scale, 1));
 +    }
 +  }
 +
@@ -22860,7 +25816,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +
 +  .phone-screen-label {
 +    margin-block: 32px 8px;
-+    font-size: 14px;
++    font-size: calc(14px * var(--phone-text-scale, 1));
 +  }
 +
 +  .phone-overlay .phone-screen-folder {
@@ -22987,7 +25943,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    > span {
 +      display: block;
 +      padding: 6px;
-+      font-size: 12px;
++      font-size: calc(12px * var(--phone-text-scale, 1));
 +      overflow-wrap: anywhere;
 +    }
 +
@@ -23000,7 +25956,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +  .phone-files-size {
 +    flex: none;
 +    color: var(--phone-text-dim);
-+    font-size: 13px;
++    font-size: calc(13px * var(--phone-text-scale, 1));
 +  }
 +
 +  .phone-overlay .phone-files-all {
@@ -23031,7 +25987,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    justify-content: center;
 +    gap: 6px;
 +    min-height: 67px;
-+    font-size: 15px;
++    font-size: calc(12px * var(--phone-text-scale, 1));
 +  }
 +
 +  .phone-group {
@@ -23090,7 +26046,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +  }
 +
 +  .phone-row-detail {
-+    font-size: 15px;
++    font-size: calc(14px * var(--phone-text-scale, 1));
 +    color: var(--phone-text-dim);
 +  }
 +
@@ -23102,7 +26058,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    padding: 0 14px;
 +    border-radius: 18px;
 +    background: var(--phone-pill-background);
-+    font-size: 17px;
++    font-size: calc(15px * var(--phone-text-scale, 1));
 +    font-weight: 600;
 +
 +    [aria-expanded] > & {
@@ -23195,7 +26151,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    padding: 0 3px;
 +    border: 2px solid currentColor;
 +    border-radius: 5px;
-+    font-size: 13px;
++    font-size: calc(13px * var(--phone-text-scale, 1));
 +    font-weight: bold;
 +    line-height: 19px;
 +    text-align: center;
@@ -23250,7 +26206,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +  .phone-card-title {
 +    flex: 1;
 +    min-width: 0;
-+    font-size: 17px;
++    font-size: calc(15px * var(--phone-text-scale, 1));
 +    overflow: hidden;
 +    white-space: nowrap;
 +    text-overflow: ellipsis;
@@ -23453,6 +26409,7 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +  }
 +
 +  #nav-bar-customization-target > toolbarbutton,
++  #unified-extensions-button,
 +  #PanelUI-button {
 +    min-width: 48px;
 +  }
@@ -23657,8 +26614,246 @@ index 0000000000000000000000000000000000000000..10e7a498334464548f95fdfe84732f8d
 +    background-image: url("chrome://global/skin/icons/close.svg") !important;
 +  }
 +}
++
++/* Larger text in the bar and in the menus that are not part of the window's
++ * document (see PhoneScale.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  :root[phone-text-larger] {
++    #navigator-toolbox,
++    #mainPopupSet > :is(menupopup, panel) {
++      font-size: calc(15px * var(--phone-text-scale));
++    }
++  }
++}
++
++@keyframes phone-settings-found {
++  0%,
++  50% {
++    background: color-mix(in srgb, currentColor 16%, transparent);
++  }
++}
++
++/* The settings (PhoneSettings.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  #phone-settings .phone-screen-body {
++    padding: 0 0 24px;
++  }
++
++  .phone-settings-header {
++    margin: 22px 20px 6px;
++    font-size: calc(14px * var(--phone-text-scale, 1));
++    font-weight: 600;
++    color: var(--phone-accent);
++  }
++
++  .phone-settings-note {
++    margin: 0 20px 4px;
++    font-size: calc(14px * var(--phone-text-scale, 1));
++    color: var(--phone-text-dim);
++  }
++
++  .phone-overlay .phone-settings-row {
++    display: flex;
++    align-items: center;
++    gap: 18px;
++    width: 100%;
++    min-height: 60px;
++    box-sizing: border-box;
++    padding: 9px 20px;
++    text-align: start;
++
++    &:active {
++      background: color-mix(in srgb, currentColor 8%, transparent);
++    }
++  }
++
++  .phone-settings-row[found] {
++    animation: phone-settings-found 1.6s ease-out;
++  }
++
++  .phone-overlay .phone-settings-find {
++    appearance: none;
++    display: block;
++    width: calc(100% - 40px);
++    height: 52px;
++    box-sizing: border-box;
++    margin: 8px 20px 12px;
++    padding: 0 20px;
++    border: none;
++    border-radius: 26px;
++    background: var(--phone-row-background);
++    color: inherit;
++    font: inherit;
++    user-select: text;
++
++    &:focus {
++      outline: 2px solid var(--phone-accent);
++      outline-offset: -1px;
++    }
++  }
++
++  .phone-settings-item {
++    display: flex;
++    align-items: center;
++    padding-inline-end: 8px;
++
++    > .phone-settings-row {
++      flex: 1;
++      min-width: 0;
++      width: auto;
++    }
++  }
++
++  .phone-overlay .phone-settings-icon {
++    flex: none;
++    display: grid;
++    place-items: center;
++    width: 48px;
++    height: 48px;
++    border-radius: 24px;
++
++    &:disabled {
++      opacity: 0.4;
++    }
++  }
++
++  .phone-settings-group .phone-settings-row {
++    min-height: 54px;
++  }
++
++  .phone-settings-text {
++    flex: 1;
++    min-width: 0;
++    display: flex;
++    flex-direction: column;
++    gap: 2px;
++    overflow-wrap: anywhere;
++  }
++
++  .phone-switch {
++    flex: none;
++    position: relative;
++    width: 50px;
++    height: 30px;
++    box-sizing: border-box;
++    border: 2px solid var(--phone-text-dim);
++    border-radius: 15px;
++
++    &::after {
++      content: "";
++      position: absolute;
++      top: 5px;
++      left: 6px;
++      width: 16px;
++      height: 16px;
++      border-radius: 50%;
++      background: var(--phone-text-dim);
++      transition: transform 120ms;
++    }
++
++    [aria-checked="true"] > & {
++      border-color: var(--phone-accent);
++      background: var(--phone-accent);
++
++      &::after {
++        background: var(--phone-sheet-background);
++        transform: translateX(18px) scale(1.3);
++      }
++    }
++  }
++
++  .phone-radio {
++    flex: none;
++    width: 22px;
++    height: 22px;
++    box-sizing: border-box;
++    border: 2px solid currentColor;
++    border-radius: 50%;
++
++    [aria-checked="true"] > & {
++      border-color: var(--phone-accent);
++      background: radial-gradient(circle, var(--phone-accent) 5px, transparent 6px);
++    }
++  }
++
++  .phone-overlay .phone-settings-button {
++    display: block;
++    width: calc(100% - 40px);
++    min-height: 52px;
++    margin: 20px;
++    border-radius: 26px;
++    background: var(--phone-accent);
++    color: light-dark(#fff, #15141a);
++    font-weight: 600;
++  }
++}
++
++/* The actions for selected text (PhoneSelectionBar.sys.mjs). */
++@media -moz-pref("browser.window.phone-layout") {
++  #phone-selection-bar {
++    position: fixed;
++    z-index: 2147482000;
++    max-width: calc(100vw - 16px);
++    box-sizing: border-box;
++    border-radius: 24px;
++    overflow: hidden;
++    background: light-dark(#fff, #302f33);
++    color: light-dark(#15141a, #fbfbfe);
++    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
++    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
++    font-size: calc(14px * var(--phone-text-scale, 1));
++    user-select: none;
++    -moz-window-dragging: no-drag;
++
++    button {
++      appearance: none;
++      margin: 0;
++      border: 0;
++      min-width: 0;
++      min-height: 46px;
++      padding: 0 14px;
++      background: none;
++      color: inherit;
++      font: inherit;
++      white-space: nowrap;
++      -moz-user-focus: ignore;
++
++      &:active {
++        background: color-mix(in srgb, currentColor 12%, transparent);
++      }
++    }
++  }
++
++  .phone-selection-row {
++    display: flex;
++    justify-content: center;
++    overflow-x: auto;
++    scrollbar-width: none;
++
++    > button:first-child {
++      padding-inline-start: 18px;
++    }
++  }
++
++  .phone-selection-list {
++    display: flex;
++    flex-direction: column;
++    max-height: 200px;
++    overflow-y: auto;
++    scrollbar-width: none;
++    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
++
++    > button {
++      flex: none;
++      padding-inline: 18px;
++      text-align: start;
++      overflow: hidden;
++      text-overflow: ellipsis;
++    }
++  }
++}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
-index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..4b830004b712df73f5763544c511f040a96d6d68 100644
+index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..08bb736c4ef641bf0ee75fd3f8d3ac01456e15b3 100644
 --- a/browser/themes/shared/preferences/preferences.css
 +++ b/browser/themes/shared/preferences/preferences.css
 @@ -69,6 +69,10 @@
@@ -23667,18 +26862,62 @@ index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..4b830004b712df73f5763544c511f040
    }
 +
 +  @media (max-width: 480px) {
-+    --page-nav-margin-inline-start: var(--space-xsmall);
++    display: none;
 +  }
  }
  
  #search-container {
-@@ -109,6 +113,10 @@
+@@ -98,6 +102,42 @@
+   width: 100%;
+ }
+ 
++#phone-back {
++  display: none;
++}
++
++/* The phone layout has its own list of settings (PhoneSettings.sys.mjs). */
++@media (max-width: 480px) {
++  #search-container {
++    display: grid;
++    box-sizing: border-box;
++    grid-template-columns: auto minmax(0, 1fr);
++    align-items: center;
++    padding-block-start: var(--space-small);
++
++    > * {
++      grid-column: 1 / -1;
++    }
++
++    > #phone-back {
++      display: block;
++      grid-column: 1;
++      width: 44px;
++      min-width: 44px;
++      height: 44px;
++      margin: 0;
++      border: none;
++      background: url("chrome://browser/skin/back.svg") center / 20px no-repeat;
++      -moz-context-properties: fill;
++      fill: currentColor;
++    }
++
++    > #searchInput {
++      grid-column: 2;
++    }
++  }
++}
++
+ .main-content {
+   --search-container-padding: var(--space-small);
+   --search-container-margin: calc(var(--focus-outline-width) + var(--focus-outline-offset));
+@@ -109,6 +149,11 @@
    @media (max-width: 950px) {
      padding-inline: var(--space-medium);
    }
 +
 +  @media (max-width: 480px) {
 +    padding-inline: var(--space-small);
++    overflow-x: hidden;
 +  }
  }
  
@@ -23801,7 +27040,7 @@ index e43aa8d11a477835de10bd031bdaae7ea5402c1a..511e2dc1754dfa08d6276e762ddd4725
    if (StaticPrefs::apz_keyboard_enabled_AtStartup()) {
      // Update the focus target for async keyboard scrolling. This will be
 diff --git a/layout/base/nsPresContext.cpp b/layout/base/nsPresContext.cpp
-index 14fd8e04d54d61d4103a2edea99416aa1cd84dae..c8efc0d0df4bf7148130c4751a3583724967da90 100644
+index 14fd8e04d54d61d4103a2edea99416aa1cd84dae..79840fa5a1741c8e0e10e831996fd9d4a74d5eea 100644
 --- a/layout/base/nsPresContext.cpp
 +++ b/layout/base/nsPresContext.cpp
 @@ -7,7 +7,7 @@
@@ -23813,7 +27052,24 @@ index 14fd8e04d54d61d4103a2edea99416aa1cd84dae..c8efc0d0df4bf7148130c4751a358372
  #  include "mozilla/AsyncEventDispatcher.h"
  #endif
  #include "COLRFonts.h"
-@@ -2779,7 +2779,7 @@ void nsPresContext::NotifyContentfulPaint() {
+@@ -545,6 +545,16 @@ void nsPresContext::PreferenceChanged(const char* aPrefName) {
+     // deferred resize which hasn't affected our visible area yet.
+     auto oldSizeDevPixels = LayoutDeviceSize::FromAppUnits(
+         ps->MaybePendingLayoutViewportSize(), oldAppUnitsPerDevPixel);
++    // The device context may have been updated before this, so that the old size
++    // is wrong. The size of a window does not depend on it.
++    if (mDocument->IsInChromeDocShell() && !mDocument->GetInProcessParentDocument()) {
++      if (nsCOMPtr<nsIWidget> widget = GetRootWidget()) {
++        const LayoutDeviceIntSize size = widget->GetClientSize();
++        if (!size.IsEmpty()) {
++          oldSizeDevPixels = LayoutDeviceSize(size);
++        }
++      }
++    }
+ 
+     UIResolutionChangedInternal();
+     ps->SetLayoutViewportSize(
+@@ -2779,7 +2789,7 @@ void nsPresContext::NotifyContentfulPaint() {
    }
  
    if (!mHadNonTickContentfulPaint) {
