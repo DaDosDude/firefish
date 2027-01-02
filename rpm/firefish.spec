@@ -40,7 +40,7 @@ done
 if [ "$1" -gt 1 ]; then
   running() {
     for p in /proc/[0-9]*; do
-      [ "$(readlink $p/exe 2>/dev/null)" = /opt/%{name}/firefox ] || continue
+      case "$(readlink $p/exe 2>/dev/null)" in /opt/%{name}/firefox|"/opt/%{name}/firefox (deleted)") ;; *) continue ;; esac
       tr '\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^/opt/%{name}/firefox --name ' && echo ${p#/proc/}
     done
   }

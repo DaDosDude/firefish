@@ -1,8 +1,8 @@
 diff --git a/browser/actors/ContextMenuChild.sys.mjs b/browser/actors/ContextMenuChild.sys.mjs
-index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44c2268497 100644
+index c347f4a18b731af693437e20ff57122e9f1325d9..f820850cd537cd8185c083cb7ff08682e5e38f60 100644
 --- a/browser/actors/ContextMenuChild.sys.mjs
 +++ b/browser/actors/ContextMenuChild.sys.mjs
-@@ -17,6 +17,11 @@ ChromeUtils.defineESModuleGetters(lazy, {
+@@ -17,6 +17,29 @@ ChromeUtils.defineESModuleGetters(lazy, {
  
  let contextMenus = new WeakMap();
  
@@ -10,11 +10,29 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +const LONGPRESS_SELECTION_DELAY_MS = 100;
 +// Before the long press of a page, which is usually after 500 ms.
 +const LONGPRESS_TEXT_MS = 400;
++// When it looks like a long press, but before a page does something for it.
++const LONGPRESS_LOOK_MS = 200;
++// How far from text (CSS px) a finger still means that text.
++const TEXT_SLOP = 8;
++const MAX_TEXT_NODES = 200;
++const MENUS =
++  "[role=menu], [role=dialog], [role=listbox], [role=alertdialog], " +
++  "dialog[open], [popover]:popover-open";
++// After lifting the finger, before looking whether the page opened a menu.
++const MENU_SETTLE_MS = 60;
++// A menu can fade away.
++const MENU_CLOSE_MS = 400;
++// Things to press, which can do something of their own for a long press.
++const CONTROLS =
++  "button, select, summary, input, [aria-haspopup], [role=button], " +
++  "[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], " +
++  "[role=option], [role=tab], [role=switch], [role=checkbox], [role=radio], " +
++  "[role=slider], [role=treeitem]";
 +
  export class ContextMenuChild extends JSWindowActorChild {
    // PUBLIC
    constructor() {
-@@ -159,6 +164,17 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -159,6 +182,17 @@ export class ContextMenuChild extends JSWindowActorChild {
          });
        }
  
@@ -32,7 +50,7 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
        case "ContextMenu:ToggleRevealPassword": {
          let target = lazy.ContentDOMReference.resolve(
            message.data.targetIdentifier
-@@ -545,7 +561,199 @@ export class ContextMenuChild extends JSWindowActorChild {
+@@ -545,7 +579,362 @@ export class ContextMenuChild extends JSWindowActorChild {
      return false;
    }
  
@@ -49,6 +67,7 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +    switch (aEvent.type) {
 +      case "touchstart": {
 +        this.cancelLongPress();
++        this.endTextPress();
 +        this.longPressFired = false;
 +        if (aEvent.touches.length != 1) {
 +          return;
@@ -58,15 +77,16 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +        if (!el) {
 +          return;
 +        }
++        let touch = aEvent.touches[0];
++        let kind = this.longPressKind(el, touch.clientX, touch.clientY);
++        let sheet = kind == "sheet";
 +        // Pages that handle touch themselves (maps, games) keep the gesture.
-+        let sheet = !!el.closest("a[href], area[href], img, canvas, video, audio");
 +        if (!sheet && aEvent.defaultPrevented) {
 +          return;
 +        }
-+        let touch = aEvent.touches[0];
 +        this.longPress = {
 +          el,
-+          sheet,
++          kind,
 +          pointerId: touch.identifier,
 +          x: touch.clientX,
 +          y: touch.clientY,
@@ -74,11 +94,19 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +          screenY: touch.screenY,
 +          timer: this.contentWindow.setTimeout(
 +            () => this.fireLongPress(),
-+            sheet
-+              ? Services.prefs.getIntPref("ui.click_hold_context_menus.delay", 500)
-+              : LONGPRESS_TEXT_MS
++            kind == "text"
++              ? LONGPRESS_TEXT_MS
++              : Services.prefs.getIntPref("ui.click_hold_context_menus.delay", 500)
 +          ),
 +        };
++        if (kind == "text") {
++          let lp = this.longPress;
++          lp.lookTimer = this.contentWindow.setTimeout(() => {
++            if (lp.el.isConnected) {
++              lp.before = this.shownAt(lp.el.documentGlobal);
++            }
++          }, LONGPRESS_LOOK_MS);
++        }
 +        break;
 +      }
 +      case "touchmove": {
@@ -101,16 +129,79 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +        }
 +        this.longPressFired = false;
 +        this.cancelLongPress();
++        this.endTextPress();
 +        break;
 +      case "touchcancel":
 +        this.cancelLongPress();
++        this.endTextPress();
 +        break;
 +    }
++  }
++
++  /**
++   * What a long press is for: the menu of a link or picture ("sheet"), selecting
++   * text ("text"), or only for the page ("page").
++   */
++  longPressKind(el, x, y) {
++    let win = el.documentGlobal;
++    let control = false;
++    for (let node = el; node; node = node.flattenedTreeParentNode) {
++      if (!win.Element.isInstance(node)) {
++        continue;
++      }
++      if (node.matches("a[href], area[href]")) {
++        return control ? "page" : "sheet";
++      }
++      if (
++        node.isContentEditable ||
++        node.localName == "textarea" ||
++        (win.HTMLInputElement.isInstance(node) && node.mozIsTextField(false))
++      ) {
++        return "text";
++      }
++      control ||= node.matches(CONTROLS);
++    }
++    if (control) {
++      return "page";
++    }
++    if (el.closest("img, canvas, video, audio")) {
++      return "sheet";
++    }
++    let style = win.getComputedStyle(el);
++    return style?.userSelect != "none" &&
++      style?.cursor != "pointer" &&
++      this.isTextAt(el, x, y)
++      ? "text"
++      : "page";
++  }
++
++  isTextAt(el, x, y) {
++    let doc = el.ownerDocument;
++    let walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
++    let range = doc.createRange();
++    for (let i = 0; i < MAX_TEXT_NODES && walker.nextNode(); i++) {
++      if (!walker.currentNode.data.trim()) {
++        continue;
++      }
++      range.selectNodeContents(walker.currentNode);
++      for (let rect of range.getClientRects()) {
++        if (
++          x > rect.left - TEXT_SLOP &&
++          x < rect.right + TEXT_SLOP &&
++          y > rect.top - TEXT_SLOP &&
++          y < rect.bottom + TEXT_SLOP
++        ) {
++          return true;
++        }
++      }
++    }
++    return false;
 +  }
 +
 +  cancelLongPress() {
 +    if (this.longPress) {
 +      this.contentWindow.clearTimeout(this.longPress.timer);
++      this.contentWindow.clearTimeout(this.longPress.lookTimer);
 +      this.longPress = null;
 +    }
 +  }
@@ -123,14 +214,23 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +    }
 +    this.longPressFired = true;
 +    this.longPressFiredAt = Date.now();
-+    this.longPressSheet = lp.sheet;
++    this.longPressKindFired = lp.kind;
 +    let win = lp.el.documentGlobal;
-+    if (lp.sheet) {
-+      this.dispatchLongPressContextMenu(lp);
++    if (lp.kind == "sheet") {
++      this.dispatchLongPressContextMenu(lp, "sheet");
 +      return;
 +    }
-+    // Select the word under the finger with the touch carets, then offer the
-+    // selection actions in the sheet once the selection exists.
++    if (lp.kind == "page") {
++      this.dispatchLongPressContextMenu(lp, "ask");
++      return;
++    }
++    // The page can open a menu of its own for the text, with a contextmenu event
++    // or a timer since the touch. So it gets the selection and the rest of the
++    // touch, and the actions of Firefish come when the finger is lifted, if the
++    // page did nothing.
++    let press = { handled: false, before: lp.before ?? this.shownAt(win) };
++    this.textPress = press;
++    this.selectionActor?.hold();
 +    win.synthesizeMouseEvent(
 +      "mouselongtap",
 +      lp.x,
@@ -138,61 +238,139 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +      { inputSource: MouseEvent.MOZ_SOURCE_TOUCH },
 +      { toWindow: true, isWidgetEventSynthesized: true }
 +    );
-+    if (this.offerSelection()) {
-+      this.endTouchForPage(lp);
++    let selected = () => {
++      if (lp.el.isConnected) {
++        press.handled = !this.dispatchLongPressContextMenu(lp, "ask");
++        this.selectionActor?.offer();
++      }
++    };
++    if (this.selectionActor?.offer()) {
++      selected();
++    } else {
++      win.setTimeout(selected, LONGPRESS_SELECTION_DELAY_MS);
++    }
++  }
++
++  // The finger that selected text is lifted.
++  endTextPress() {
++    let press = this.textPress;
++    this.textPress = null;
++    if (!press) {
 +      return;
 +    }
-+    this.contentWindow.setTimeout(() => {
-+      if (!lp.el.isConnected) {
-+        return;
-+      }
-+      if (this.offerSelection()) {
-+        this.endTouchForPage(lp);
-+      } else {
-+        this.dispatchLongPressContextMenu(lp);
-+      }
-+    }, LONGPRESS_SELECTION_DELAY_MS);
++    let win = this.contentWindow;
++    win.setTimeout(() => {
++      let opened = press.handled || this.hasOpened(win, press.before);
++      this.pageMenu = opened ? press.before : null;
++      this.selectionActor?.release(opened);
++    }, MENU_SETTLE_MS);
 +  }
 +
-+  // Whether the current or last long press is one on text.
-+  get ownsLongPress() {
-+    return this.longPress
-+      ? !this.longPress.sheet
-+      : Date.now() - (this.longPressFiredAt ?? -1e9) < 1500 &&
-+          !this.longPressSheet;
-+  }
-+
-+  // Pages can have their own menu for a long press, with a timer that starts at
-+  // the touch. It would cover the selection, so for them the touch ends here.
-+  endTouchForPage(lp) {
-+    let win = lp.el.documentGlobal;
-+    let init = { bubbles: true, composed: true, cancelable: false };
-+    lp.el.dispatchEvent(
-+      new win.PointerEvent("pointercancel", {
-+        ...init,
-+        pointerId: lp.pointerId,
-+        pointerType: "touch",
-+        isPrimary: true,
-+      })
++  // What is at some points all over the window, and which menus there are.
++  shownAt(win) {
++    let doc = win.document;
++    let points = [];
++    for (let x of [0.1, 0.5, 0.9]) {
++      for (let y = 0.05; y < 1; y += 0.1) {
++        points.push(
++          doc.elementFromPoint(x * win.innerWidth, y * win.innerHeight)
++        );
++      }
++    }
++    let menus = [...doc.querySelectorAll(MENUS)].filter(menu =>
++      menu.checkVisibility({ opacityProperty: true, visibilityProperty: true })
 +    );
-+    lp.el.dispatchEvent(new win.TouchEvent("touchcancel", init));
++    return { points, menus };
 +  }
 +
-+  // For text there is a small bar next to the selection instead of the menu,
-+  // which would hide the handles (PhoneSelectionChild.sys.mjs).
-+  offerSelection() {
-+    try {
-+      return this.manager.getActor("PhoneSelection").offer();
-+    } catch (e) {
++  // Whether a menu or another layer came over the page.
++  hasOpened(win, before) {
++    let now = this.shownAt(win);
++    if (now.menus.some(menu => !before.menus.includes(menu))) {
++      return true;
++    }
++    let changed = now.points.filter((el, i) => {
++      if (!el || el == before.points[i]) {
++        return false;
++      }
++      for (let node = el; node; node = node.parentElement) {
++        if (/fixed|absolute/.test(win.getComputedStyle(node)?.position)) {
++          return !before.points.includes(node) && !before.points.includes(el);
++        }
++      }
 +      return false;
++    });
++    return changed.length >= 2;
++  }
++
++  get isPageMenuOpen() {
++    return !!this.pageMenu && this.hasOpened(this.contentWindow, this.pageMenu);
++  }
++
++  // Closes the menu that the page opened for a selection, with a click next to
++  // it, and otherwise with Escape.
++  closePageMenu() {
++    if (!this.isPageMenuOpen) {
++      return;
++    }
++    let win = this.contentWindow;
++    let root = win.document.documentElement;
++    let init = { bubbles: true, cancelable: true, composed: true };
++    let mouse = { ...init, button: 0, clientX: 1, clientY: 1 };
++    let pointer = {
++      ...mouse,
++      pointerId: 1,
++      pointerType: "mouse",
++      isPrimary: true,
++    };
++    for (let event of [
++      new win.PointerEvent("pointerdown", { ...pointer, buttons: 1 }),
++      new win.MouseEvent("mousedown", { ...mouse, buttons: 1 }),
++      new win.PointerEvent("pointerup", pointer),
++      new win.MouseEvent("mouseup", mouse),
++      new win.MouseEvent("click", mouse),
++    ]) {
++      root.dispatchEvent(event);
++    }
++    win.setTimeout(() => {
++      if (this.isPageMenuOpen) {
++        for (let type of ["keydown", "keyup"]) {
++          (win.document.activeElement ?? root).dispatchEvent(
++            new win.KeyboardEvent(type, {
++              ...init,
++              key: "Escape",
++              code: "Escape",
++              keyCode: 27,
++            })
++          );
++        }
++      }
++      this.pageMenu = null;
++    }, MENU_CLOSE_MS);
++  }
++
++  get selectionActor() {
++    try {
++      return this.manager.getActor("PhoneSelection");
++    } catch (e) {
++      return null;
 +    }
 +  }
 +
-+  dispatchLongPressContextMenu(lp) {
++  // Whether the page gets its event for the current or last long press from here.
++  get ownsLongPress() {
++    return this.longPress
++      ? this.longPress.kind != "sheet"
++      : Date.now() - (this.longPressFiredAt ?? -1e9) < 1500 &&
++          this.longPressKindFired != "sheet";
++  }
++
++  // With "ask" nothing is shown here. Returns false when the page handled it.
++  dispatchLongPressContextMenu(lp, purpose) {
 +    let win = lp.el.documentGlobal;
-+    this.synthesizingLongPress = lp.sheet ? "sheet" : "text";
++    this.synthesizingLongPress = purpose;
 +    try {
-+      lp.el.dispatchEvent(
++      return lp.el.dispatchEvent(
 +        new win.MouseEvent("contextmenu", {
 +          bubbles: true,
 +          cancelable: true,
@@ -215,6 +393,9 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
 +      this.handleTouchEvent(aEvent);
 +      return;
 +    }
++    if (this.synthesizingLongPress == "ask") {
++      return;
++    }
 +    if (
 +      !this.synthesizingLongPress &&
 +      aEvent.mozInputSource == MouseEvent.MOZ_SOURCE_TOUCH &&
@@ -232,18 +413,6 @@ index c347f4a18b731af693437e20ff57122e9f1325d9..dee9e8cf09d45325ac12378684ceda44
      contextMenus.set(this.browsingContext, this);
  
      let defaultPrevented = aEvent.defaultPrevented;
-@@ -563,6 +771,11 @@ export class ContextMenuChild extends JSWindowActorChild {
-       return;
-     }
- 
-+    if (this.synthesizingLongPress == "text" && this.offerSelection()) {
-+      aEvent.stopPropagation();
-+      return;
-+    }
-+
-     let doc = aEvent.composedTarget.ownerDocument;
-     if (!doc && Cu.isInAutomation) {
-       // doc has been observed to be null for many years, causing intermittent
 diff --git a/browser/actors/ContextMenuParent.sys.mjs b/browser/actors/ContextMenuParent.sys.mjs
 index 25127c74fbf28e230725f73169e6da970ae1962a..e0557e5da423ff7b972c2335df805f9867babc61 100644
 --- a/browser/actors/ContextMenuParent.sys.mjs
@@ -755,10 +924,10 @@ index 0000000000000000000000000000000000000000..34f2402f3e05a0516392dfd3cce8027d
 +}
 diff --git a/browser/actors/PhoneSelectionChild.sys.mjs b/browser/actors/PhoneSelectionChild.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d05230112fe32
+index 0000000000000000000000000000000000000000..fd09ed47a57871deb9633949c4bf189a5e12427d
 --- /dev/null
 +++ b/browser/actors/PhoneSelectionChild.sys.mjs
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,457 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -773,6 +942,8 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +// A tap can become a click this much later.
 +const CLICK_MS = 500;
 +const MAX_TEXT = 5000;
++// After a tap, before looking whether the menu of the page is still there.
++const MENU_CLOSED_MS = 500;
 +
 +/**
 + * Follows a text selection that is made by touch in the phone layout, and keeps
@@ -789,6 +960,10 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +  _ignoreUntil = 0;
 +  _scheduled = false;
 +  _sent = false;
++  // The finger of the long press is still down.
++  _held = false;
++  // The page shows a menu of its own for the selection.
++  _yielded = false;
 +
 +  handleEvent(event) {
 +    switch (event.type) {
@@ -842,6 +1017,15 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +
 +  _onCarets(event) {
 +    this._caretVisible = event.caretVisible;
++    if (
++      this._yielded &&
++      /^(press|drag|release)caret$/.test(event.reason)
++    ) {
++      // The menu of the page is in the way for changing the selection. Another
++      // long press on the selection opens it again.
++      this._yielded = false;
++      this._contextMenuActor?.closePageMenu();
++    }
 +    if (event.caretVisible) {
 +      if (!event.collapsed) {
 +        this._activate(false);
@@ -871,6 +1055,7 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +
 +  _deactivate() {
 +    this._active = null;
++    this._yielded = false;
 +    if (this._sent) {
 +      this._sent = false;
 +      try {
@@ -899,12 +1084,33 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +    return true;
 +  }
 +
-+  _ownsLongPress() {
-+    try {
-+      return this.manager.getActor("ContextMenu").ownsLongPress;
-+    } catch (e) {
-+      return false;
++  // A long press selects text: wait with the actions until release().
++  hold() {
++    this._held = true;
++    this._yielded = false;
++  }
++
++  /**
++   * @param {boolean} opened Whether the page opened a menu for the selection.
++   */
++  release(opened) {
++    this._held = false;
++    this._yielded = opened && !!this._active;
++    if (this._active) {
++      this._schedule();
 +    }
++  }
++
++  get _contextMenuActor() {
++    try {
++      return this.manager.getActor("ContextMenu");
++    } catch (e) {
++      return null;
++    }
++  }
++
++  _ownsLongPress() {
++    return !!this._contextMenuActor?.ownsLongPress;
 +  }
 +
 +  // The focused text field or editable element in this document.
@@ -985,6 +1191,13 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +    let rect = this._rect(selection);
 +    if (!rect) {
 +      this._deactivate();
++      return;
++    }
++    if (this._held || this._yielded) {
++      if (this._sent) {
++        this._sent = false;
++        this.sendAsyncMessage("PhoneSelection:Hide");
++      }
 +      return;
 +    }
 +    if (!cursor && !this._caretVisible) {
@@ -1092,12 +1305,26 @@ index 0000000000000000000000000000000000000000..4f16edfa81cf01c41480331c532d0523
 +    let [touch] = event.touches;
 +    this._ignoreUntil = 0;
 +    this._tap =
-+      this._active && !this._active.cursor && event.touches.length == 1
++      this._active &&
++      !this._yielded &&
++      !this._active.cursor &&
++      event.touches.length == 1
 +        ? { x: touch.screenX, y: touch.screenY, time: Date.now() }
 +        : null;
 +  }
 +
 +  _onTouchEnd(event) {
++    if (this._yielded && !this._held) {
++      // When the menu of the page is closed, and the selection is still there.
++      this.contentWindow.setTimeout(() => {
++        if (this._yielded && !this._contextMenuActor?.isPageMenuOpen) {
++          this._yielded = false;
++          if (this._active) {
++            this._schedule();
++          }
++        }
++      }, MENU_CLOSED_MS);
++    }
 +    let tap = this._tap;
 +    this._tap = null;
 +    let [touch] = event.changedTouches;
@@ -1417,7 +1644,7 @@ index 66ccc4330756aca8f7ce2066f6547d9947a70bc2..0f11075ee8467c847b7dbcb77dd3cfe7
              return;
            }
 diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
-index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..956a26d0dd3c3c297c0b1ec65e3527f327758e94 100644
+index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..e8f6259e772a0af78444ff459e8a10ac61a425dd 100644
 --- a/browser/base/content/browser-init.js
 +++ b/browser/base/content/browser-init.js
 @@ -270,6 +270,11 @@ var gBrowserInit = {
@@ -1432,7 +1659,7 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..956a26d0dd3c3c297c0b1ec65e3527f3
      // All of this needs setting up before we create the first remote browser.
      window.docShell.treeOwner
        .QueryInterface(Ci.nsIInterfaceRequestor)
-@@ -778,6 +783,28 @@ var gBrowserInit = {
+@@ -778,6 +783,33 @@ var gBrowserInit = {
  
      Referrals.maybeLockPref();
  
@@ -1450,6 +1677,11 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..956a26d0dd3c3c297c0b1ec65e3527f3
 +    ).PhoneTabs.init(window);
 +    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
 +      ChromeUtils.importESModule(
++        "moz-src:///browser/components/customizableui/PhoneNewTab.sys.mjs"
++      ).PhoneNewTab.init();
++    }
++    if (Services.prefs.getBoolPref("browser.window.phone-layout", false)) {
++      ChromeUtils.importESModule(
 +        "moz-src:///browser/components/customizableui/PhoneFilePicker.sys.mjs"
 +      ).PhoneFilePicker.register();
 +      ChromeUtils.importESModule(
@@ -1461,7 +1693,7 @@ index dd8329d8400a98abfe84f4dddd4ad7820f9b1b1b..956a26d0dd3c3c297c0b1ec65e3527f3
      this.delayedStartupFinished = true;
      _resolveDelayedStartup();
      Services.obs.notifyObservers(window, "browser-delayed-startup-finished");
-@@ -1092,6 +1119,16 @@ var gBrowserInit = {
+@@ -1092,6 +1124,16 @@ var gBrowserInit = {
    },
  
    onUnload() {
@@ -1516,10 +1748,18 @@ index 56a05f81b92d0085d178d712989302a1c1897ed1..2239a05a89a1ebe1bf4b0e0ea5eeec6c
      // Due to bug 528706, getMostRecentWindow can return closed windows.
      if (!organizer || organizer.closed) {
 diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
-index 4f02b7de11ac8b48780edccb8a2c2829696ef6bc..47eb5a19ad25e34f8b4d3ca6f49abe2856d46454 100644
+index 4f02b7de11ac8b48780edccb8a2c2829696ef6bc..e7a34f5d14b89c58d69dfa88726a9510a180e84b 100644
 --- a/browser/base/content/browser.js
 +++ b/browser/base/content/browser.js
-@@ -891,9 +891,14 @@ function UpdateBackForwardCommands(aWebNavigation) {
+@@ -800,6 +800,7 @@ var gInitialPages = [
+   "about:welcome",
+   "about:welcomeback",
+   "chrome://browser/content/blanktab.html",
++  "chrome://browser/content/customizableui/phone-bookmarks.html",
+ ];
+ 
+ function isInitialPage(url) {
+@@ -891,9 +892,14 @@ function UpdateBackForwardCommands(aWebNavigation) {
    // get inherited into anonymous content, broadcast to other widgets, etc.!
    // Don't do it if the value hasn't changed! - dwh
  
@@ -1772,10 +2012,20 @@ index 78158d0e07d04827f0f2e843367fb4c92633cf85..52eab63097bffea75ead55469940b977
      this.window.openLinkIn(
        this.linkURL,
 diff --git a/browser/base/content/utilityOverlay.js b/browser/base/content/utilityOverlay.js
-index 397864627f0cd0adb382450ce320fad6c15aadf2..8efc65e3c39ce3edd41ebc7f5a0eca1c621caab7 100644
+index 397864627f0cd0adb382450ce320fad6c15aadf2..340c9a1cda5987b815d653945419e49c424a5fe1 100644
 --- a/browser/base/content/utilityOverlay.js
 +++ b/browser/base/content/utilityOverlay.js
-@@ -440,6 +440,17 @@ async function openPreferences(paneID, extraArgs) {
+@@ -86,7 +86,8 @@ function isBlankPageURL(aURL) {
+     aURL == "about:blank" ||
+     aURL == "about:home" ||
+     aURL == BROWSER_NEW_TAB_URL ||
+-    aURL == "chrome://browser/content/blanktab.html"
++    aURL == "chrome://browser/content/blanktab.html" ||
++    aURL == "chrome://browser/content/customizableui/phone-bookmarks.html"
+   );
+ }
+ 
+@@ -440,6 +441,17 @@ async function openPreferences(paneID, extraArgs) {
    }
  
    let win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -17933,10 +18183,10 @@ index 0000000000000000000000000000000000000000..ccf6a2e15cf5d9c8d27ca6da14868b31
 +};
 diff --git a/browser/components/customizableui/PhoneBack.sys.mjs b/browser/components/customizableui/PhoneBack.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..905f7e19792e3de60950db432c30daf8552886d8
+index 0000000000000000000000000000000000000000..a4f1952053573b545f96a97cf216f0caa8c11087
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneBack.sys.mjs
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -17952,7 +18202,8 @@ index 0000000000000000000000000000000000000000..905f7e19792e3de60950db432c30daf8
 +const SCREEN_PAGES =
 +  /^about:(addons|config|credits|license|logins|policies|preferences|processes|rights|settings|support|translations)\b/;
 +
-+const NEW_TAB_PAGES = /^about:(home|newtab|privatebrowsing)\b/;
++const NEW_TAB_PAGES =
++  /^(about:(home|newtab|privatebrowsing)\b|chrome:\/\/browser\/content\/customizableui\/phone-bookmarks)/;
 +
 +export const PhoneBack = {
 +  // tab -> the tab it was opened from
@@ -20299,6 +20550,53 @@ index 0000000000000000000000000000000000000000..429382c9173f718f407956083d0dc194
 +    this._menus.set(win, new Menu(win));
 +  },
 +};
+diff --git a/browser/components/customizableui/PhoneNewTab.sys.mjs b/browser/components/customizableui/PhoneNewTab.sys.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..85dafdf7ad25d8a0a18c80f7c1fcf9efeee1c1a4
+--- /dev/null
++++ b/browser/components/customizableui/PhoneNewTab.sys.mjs
+@@ -0,0 +1,41 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * What a new tab shows in the phone layout: the home page, or the bookmarks.
++ */
++
++import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
++
++const PREF = "browser.window.phone-layout.newtab-bookmarks";
++const URL = "chrome://browser/content/customizableui/phone-bookmarks.html";
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  AboutNewTab: "resource:///modules/AboutNewTab.sys.mjs",
++});
++
++export const PhoneNewTab = {
++  init() {
++    if (this._ready) {
++      return;
++    }
++    this._ready = true;
++    XPCOMUtils.defineLazyPreferenceGetter(this, "bookmarks", PREF, false, () =>
++      this._update()
++    );
++    if (this.bookmarks) {
++      this._update();
++    }
++  },
++
++  _update() {
++    if (this.bookmarks) {
++      lazy.AboutNewTab.newTabURL = URL;
++    } else if (lazy.AboutNewTab.newTabURL == URL) {
++      lazy.AboutNewTab.resetNewTabURL();
++    }
++  },
++};
 diff --git a/browser/components/customizableui/PhonePreviews.sys.mjs b/browser/components/customizableui/PhonePreviews.sys.mjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..1e631ede1aa81f7dd133808607da81d2e18efb34
@@ -21565,10 +21863,10 @@ index 0000000000000000000000000000000000000000..e4067f58325751f6d1a629c55640c4fc
 +};
 diff --git a/browser/components/customizableui/PhoneSettings.sys.mjs b/browser/components/customizableui/PhoneSettings.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db0a17eef9
+index 0000000000000000000000000000000000000000..7013ecc23afbd722e6e1b768fcb0c07e5c77665b
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneSettings.sys.mjs
-@@ -0,0 +1,1420 @@
+@@ -0,0 +1,1472 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -21652,7 +21950,14 @@ index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db
 +const PREF_AI = "browser.ai.control.";
 +const HOME = "browser.newtabpage.activity-stream.";
 +
-+const ZOOM = [50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200];
++const ZOOM = [
++  ...Array.from({ length: 16 }, (_, i) => 50 + 10 * i),
++  ...[220, 240, 260, 280, 300],
++];
++const PREF_NEW_TAB = "browser.window.phone-layout.newtab-bookmarks";
++const PREF_LARGER_TEXT = "font.size.inflation.minTwips";
++// As in Firefox for Android.
++const LARGER_TEXT = 120;
 +const ENGINES = [
 +  ["bookmarks", "Bookmarks"],
 +  ["history", "History"],
@@ -22270,16 +22575,43 @@ index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db
 +    ];
 +  }
 +
++  newTab() {
++    if (prefs.getBoolPref(PREF_NEW_TAB, false)) {
++      return "bookmarks";
++    }
++    return prefs.getBoolPref("browser.newtabpage.enabled", true)
++      ? "home"
++      : "blank";
++  }
++
 +  homepage() {
 +    let shown = pref => prefs.getBoolPref(HOME + pref, false);
 +    return [
 +      "Homepage",
 +      [
++        this.header("New tabs open"),
++        this.radio(
++          [
++            ["home", "Home page", "With the bookmarks button and shortcuts"],
++            ["bookmarks", "Your bookmarks"],
++            ["blank", "Blank page"],
++          ],
++          this.newTab(),
++          value => {
++            prefs.setBoolPref(PREF_NEW_TAB, value == "bookmarks");
++            prefs.setBoolPref("browser.newtabpage.enabled", value != "blank");
++          }
++        ),
 +        this.header("Show on the home page"),
 +        this.toggle("Firefish logo", "", !shown("hideLogo"), value =>
 +          prefs.setBoolPref(HOME + "hideLogo", !value)
 +        ),
-+        this.prefToggle("Search", HOME + "showSearch"),
++        this.prefToggle("Search box", HOME + "showSearch"),
++        this.prefToggle(
++          "Bookmarks button",
++          HOME + "phoneBookmarks",
++          "The first of the shortcuts"
++        ),
 +        this.prefToggle("Shortcuts", HOME + "feeds.topsites", "Sites you visit often or pinned"),
 +        shown("widgets.system.enabled") &&
 +          this.prefToggle("Widgets", HOME + "widgets.enabled"),
@@ -22350,6 +22682,12 @@ index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db
 +          "Pictures keep their size",
 +          !prefs.getBoolPref("browser.zoom.full", true),
 +          value => prefs.setBoolPref("browser.zoom.full", !value)
++        ),
++        this.toggle(
++          "Larger text on old sites",
++          "On sites without a version for phones",
++          prefs.getIntPref(PREF_LARGER_TEXT, 0) > 0,
++          value => prefs.setIntPref(PREF_LARGER_TEXT, value ? LARGER_TEXT : 0)
 +        ),
 +        this.prefToggle("Always underline links", "layout.css.always_underline_links"),
 +        this.prefToggle("Smooth scrolling", "general.smoothScroll"),
@@ -22832,6 +23170,12 @@ index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db
 +          prefs.getIntPref(PREF_STARTUP, 3) == 3 ? 3 : 1,
 +          value => prefs.setIntPref(PREF_STARTUP, value)
 +        ),
++        this.header("Videos"),
++        this.prefToggle(
++          "Pause videos you don't see",
++          "media.suspend-unseen-video.enabled",
++          "In other tabs, and while you use another app. Videos without sound always pause then."
++        ),
 +        this.pane("More tab settings", "paneTabsBrowsing"),
 +      ],
 +    ];
@@ -22862,19 +23206,25 @@ index 0000000000000000000000000000000000000000..27cb4bc90778a61e6cfa63e8315883db
 +        ),
 +        this.prefToggle("Show an extensions button", PREF_EXTENSIONS),
 +        this.header("Display size"),
-+        this.note("The size of everything, also of web pages."),
++        this.note(
++          "Makes everything larger or smaller: the address bar, the menus and web pages."
++        ),
 +        this.radio(
 +          DISPLAY_SIZES,
 +          prefs.getStringPref(PREF_DISPLAY_SIZE, "auto"),
 +          setPref(PREF_DISPLAY_SIZE)
 +        ),
 +        this.header("Text size"),
-+        this.note("Only for the address bar and the menus."),
++        this.note(
++          "Makes only the text of the address bar and the menus larger or smaller."
++        ),
 +        this.radio(
 +          TEXT_SIZES,
 +          prefs.getStringPref(PREF_TEXT_SIZE, "auto"),
 +          setPref(PREF_TEXT_SIZE)
 +        ),
++        this.header("Web pages"),
++        this.page("Zoom and text of web pages", "accessibility", "In Accessibility"),
 +      ],
 +    ];
 +  }
@@ -23074,10 +23424,10 @@ index 0000000000000000000000000000000000000000..de0bbd9487e2a2f97a908abd40cd374d
 +};
 diff --git a/browser/components/customizableui/PhoneTabs.sys.mjs b/browser/components/customizableui/PhoneTabs.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4ca1ba82d4
+index 0000000000000000000000000000000000000000..1796f68715f39ff51685aab15d75586eb4fa1056
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneTabs.sys.mjs
-@@ -0,0 +1,940 @@
+@@ -0,0 +1,991 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -23111,6 +23461,7 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +const OVERVIEW_ID = "phone-tabs";
 +const BROWSER_ICONS = "chrome://browser/skin/";
 +const GLOBAL_ICONS = "chrome://global/skin/icons/";
++const SOUND_ICONS = "resource://content-accessible/media/";
 +const DEFAULT_FAVICON = GLOBAL_ICONS + "defaultFavicon.svg";
 +const CLOSE_MS = 150;
 +const UNDO_MS = 6000;
@@ -23307,6 +23658,17 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +      }
 +    );
 +    let picture = createElement(doc, "div", "phone-card-picture");
++    let sound = this.iconButton(
++      "phone-card-sound",
++      SOUND_ICONS + "audio.svg",
++      "",
++      event => {
++        if (!this.selecting) {
++          event.stopPropagation();
++          tab.toggleMuteAudio();
++        }
++      }
++    );
 +    let card = createElement(
 +      doc,
 +      "div",
@@ -23319,7 +23681,8 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +        title,
 +        close
 +      ),
-+      picture
++      picture,
++      sound
 +    );
 +    card.phoneTab = tab;
 +    card.tabIndex = 0;
@@ -23342,6 +23705,7 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +    this.addSwipeToClose(card, tab);
 +    this.cards.set(tab, card);
 +    this.setPicture(tab);
++    this.updateSound(tab);
 +    this.grid.insertBefore(card, before);
 +    this.observer.observe(card);
 +  }
@@ -23410,6 +23774,19 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +    picture?.replaceChildren(
 +      PhonePreviews.copy(tab) ?? PhonePreviews.tabIcon(this.doc, tab)
 +    );
++  }
++
++  /**
++   * Shows a speaker on the card of a tab that plays sound or is muted.
++   *
++   * @param {MozTabbrowserTab} tab
++   */
++  updateSound(tab) {
++    let button = this.cards.get(tab).querySelector(".phone-card-sound");
++    button.hidden = !tab.soundPlaying && !tab.muted;
++    button.setAttribute("aria-label", tab.muted ? "Unmute tab" : "Mute tab");
++    button.querySelector("img").src =
++      SOUND_ICONS + (tab.muted ? "audio-muted.svg" : "audio.svg");
 +  }
 +
 +  async refreshPreview(tab) {
@@ -23609,6 +23986,7 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +          card.querySelector(".phone-card-title").textContent = tab.label;
 +          card.querySelector(".phone-favicon").src =
 +            tab.getAttribute("image") || DEFAULT_FAVICON;
++          this.updateSound(tab);
 +        }
 +        break;
 +    }
@@ -23989,6 +24367,28 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +  }
 +}
 +
++/**
++ * Shows a speaker on the tabs button while another tab plays sound.
++ *
++ * @param {Window} win
++ */
++function watchSound(win) {
++  let { gBrowser } = win;
++  let update = () =>
++    win.document
++      .getElementById("alltabs-button")
++      ?.toggleAttribute(
++        "othersound",
++        gBrowser.tabs.some(
++          tab =>
++            !tab.selected && !tab.closing && tab.soundPlaying && !tab.muted
++        )
++      );
++  for (let type of ["TabSelect", "TabClose", "TabAttrModified"]) {
++    gBrowser.tabContainer.addEventListener(type, update);
++  }
++}
++
 +export const PhoneTabs = {
 +  _overviews: new WeakMap(),
 +
@@ -24001,6 +24401,7 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +      PhoneScale.init(win);
 +      new AddressBarTap(win);
 +      new AddressBarSwipe(win);
++      watchSound(win);
 +    }
 +  },
 +
@@ -24018,6 +24419,19 @@ index 0000000000000000000000000000000000000000..4294e566be0223653f108e0326d88c4c
 +    this._overviews.set(win, new Overview(win));
 +  },
 +};
+diff --git a/browser/components/customizableui/content/jar.mn b/browser/components/customizableui/content/jar.mn
+index 75c8b57835fb1438503ffd9a564121cbcd93fa6a..d24bc3ad0fd480dea68ae01f9b8c53f84dade726 100644
+--- a/browser/components/customizableui/content/jar.mn
++++ b/browser/components/customizableui/content/jar.mn
+@@ -4,5 +4,8 @@
+ 
+ browser.jar:
+   content/browser/customizableui/panelUI.js
++  content/browser/customizableui/phone-bookmarks.css
++  content/browser/customizableui/phone-bookmarks.html
++  content/browser/customizableui/phone-bookmarks.mjs
+   content/browser/customizableui/sync-promo.mjs
+   content/browser/customizableui/sync-promo.css
 diff --git a/browser/components/customizableui/content/panelUI.js b/browser/components/customizableui/content/panelUI.js
 index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f214966aa8 100644
 --- a/browser/components/customizableui/content/panelUI.js
@@ -24038,11 +24452,232 @@ index fb77346559b4c285a40418e5ec2bf83db64564fd..9e0cf078b933488f333971f0fa3913f2
      if (this.panel.state == "open") {
        this.hide();
      } else if (this.panel.state == "closed") {
+diff --git a/browser/components/customizableui/content/phone-bookmarks.css b/browser/components/customizableui/content/phone-bookmarks.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..f70a375e3ffa8872433736f0f989eb81ab1e4af5
+--- /dev/null
++++ b/browser/components/customizableui/content/phone-bookmarks.css
+@@ -0,0 +1,69 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  font: message-box;
++  font-size: 16px;
++  background: light-dark(#f9f9fb, #1c1b1f);
++  color: light-dark(#15141a, #fbfbfe);
++}
++
++body {
++  margin: 0;
++  padding-block: 8px 32px;
++  user-select: none;
++}
++
++h2 {
++  margin: 0;
++  padding: 16px 20px 8px;
++  font-size: 14px;
++  color: light-dark(#592acb, #9a7cff);
++}
++
++p {
++  margin: 0;
++  padding: 24px 20px;
++  color: light-dark(#5b5b66, #b1b1b9);
++}
++
++a,
++summary {
++  display: flex;
++  align-items: center;
++  gap: 16px;
++  min-height: 52px;
++  box-sizing: border-box;
++  padding: 6px 20px;
++  color: inherit;
++  text-decoration: none;
++  cursor: default;
++
++  &:active {
++    background: color-mix(in srgb, currentColor 10%, transparent);
++  }
++
++  > img {
++    flex: none;
++    width: 24px;
++    height: 24px;
++    -moz-context-properties: fill;
++    fill: currentColor;
++  }
++
++  > span {
++    min-width: 0;
++    overflow: hidden;
++    white-space: nowrap;
++    text-overflow: ellipsis;
++  }
++}
++
++summary {
++  list-style: none;
++}
++
++details > div {
++  padding-inline-start: 20px;
++}
+diff --git a/browser/components/customizableui/content/phone-bookmarks.html b/browser/components/customizableui/content/phone-bookmarks.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d6fc820609d3b4a0041d92c71f3ed5f205b54cb
+--- /dev/null
++++ b/browser/components/customizableui/content/phone-bookmarks.html
+@@ -0,0 +1,27 @@
++<!doctype html>
++
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++
++<html>
++  <head>
++    <meta charset="utf-8" />
++    <meta name="color-scheme" content="light dark" />
++    <meta name="viewport" content="width=device-width" />
++    <meta
++      http-equiv="Content-Security-Policy"
++      content="default-src 'none'; script-src chrome:; style-src chrome:; img-src chrome: page-icon:; object-src 'none'"
++    />
++    <title>New tab</title>
++    <link
++      rel="stylesheet"
++      href="chrome://browser/content/customizableui/phone-bookmarks.css"
++    />
++    <script
++      type="module"
++      src="chrome://browser/content/customizableui/phone-bookmarks.mjs"
++    ></script>
++  </head>
++  <body></body>
++</html>
+diff --git a/browser/components/customizableui/content/phone-bookmarks.mjs b/browser/components/customizableui/content/phone-bookmarks.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..aeba79d9476b1154a31c165b0f50721018c7061e
+--- /dev/null
++++ b/browser/components/customizableui/content/phone-bookmarks.mjs
+@@ -0,0 +1,107 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// What a new tab shows when that is set to the bookmarks (Settings, Homepage).
++
++const { PlacesUtils } = ChromeUtils.importESModule(
++  "resource://gre/modules/PlacesUtils.sys.mjs"
++);
++
++// The bookmarks of phones come first.
++const ROOTS = [
++  [PlacesUtils.bookmarks.mobileGuid, "Mobile bookmarks"],
++  [PlacesUtils.bookmarks.toolbarGuid, "Bookmarks toolbar"],
++  [PlacesUtils.bookmarks.menuGuid, "Bookmarks menu"],
++  [PlacesUtils.bookmarks.unfiledGuid, "Other bookmarks"],
++];
++const CHANGES = [
++  "bookmark-added",
++  "bookmark-removed",
++  "bookmark-moved",
++  "bookmark-title-changed",
++  "bookmark-url-changed",
++];
++
++function create(name, ...children) {
++  let element = document.createElement(name);
++  element.append(...children);
++  return element;
++}
++
++function icon(src) {
++  let image = create("img");
++  image.src = src;
++  image.alt = "";
++  return image;
++}
++
++function rows(node) {
++  return (node.children ?? []).map(row).filter(element => element);
++}
++
++function row(node) {
++  if (node.type == PlacesUtils.TYPE_X_MOZ_PLACE_CONTAINER) {
++    let children = rows(node);
++    return children.length
++      ? create(
++          "details",
++          create(
++            "summary",
++            icon("chrome://global/skin/icons/folder.svg"),
++            create("span", node.title || "Folder")
++          ),
++          create("div", ...children)
++        )
++      : null;
++  }
++  // This page may do everything, so nothing that would run in it.
++  if (!/^(https?|about|moz-extension):/i.test(node.uri ?? "")) {
++    return null;
++  }
++  let link = create(
++    "a",
++    icon("page-icon:" + node.uri),
++    create("span", node.title || node.uri)
++  );
++  link.href = node.uri;
++  link.addEventListener("click", event => {
++    event.preventDefault();
++    window.browsingContext.topChromeWindow.openTrustedLinkIn(
++      node.uri,
++      "current"
++    );
++  });
++  return link;
++}
++
++let drawing = 0;
++async function draw() {
++  let id = ++drawing;
++  let sections = [];
++  for (let [guid, title] of ROOTS) {
++    let children = rows((await PlacesUtils.promiseBookmarksTree(guid)) ?? {});
++    if (children.length) {
++      sections.push(create("h2", title), ...children);
++    }
++  }
++  if (id == drawing) {
++    document.body.replaceChildren(
++      ...(sections.length
++        ? sections
++        : [create("p", "No bookmarks yet. Add a page with Bookmark page in the menu.")])
++    );
++  }
++}
++
++let timer;
++function onChange() {
++  clearTimeout(timer);
++  timer = setTimeout(() => draw().catch(console.error), 200);
++}
++
++PlacesUtils.observers.addListener(CHANGES, onChange);
++window.addEventListener("unload", () =>
++  PlacesUtils.observers.removeListener(CHANGES, onChange)
++);
++draw().catch(console.error);
 diff --git a/browser/components/customizableui/moz.build b/browser/components/customizableui/moz.build
-index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..01eb525227040a3b80bdd428bc3683fbf402db34 100644
+index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..cad0468c05d8969fd6b7952d6a170bfadc503b70 100644
 --- a/browser/components/customizableui/moz.build
 +++ b/browser/components/customizableui/moz.build
-@@ -24,6 +24,23 @@ MOZ_SRC_FILES += [
+@@ -24,6 +24,24 @@ MOZ_SRC_FILES += [
      "CustomizeMode.sys.mjs",
      "DragPositionManager.sys.mjs",
      "PanelMultiView.sys.mjs",
@@ -24055,6 +24690,7 @@ index 19415969e77c3e5d2e9f4c3d8c9ff6d5c2808b33..01eb525227040a3b80bdd428bc3683fb
 +    "PhoneFilePicker.sys.mjs",
 +    "PhoneLayout.sys.mjs",
 +    "PhoneMenu.sys.mjs",
++    "PhoneNewTab.sys.mjs",
 +    "PhonePreviews.sys.mjs",
 +    "PhoneProgress.sys.mjs",
 +    "PhonePullToRefresh.sys.mjs",
@@ -24388,8 +25024,24 @@ index 981ba1075751627481fa181416a21f90bbabba28..ab792efea58a51e72dedd34e0d4da38c
            <html:moz-input-search
              id="searchInput"
              data-l10n-id="search-input-box2"
+diff --git a/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs b/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs
+index 294ee4fa7ca9575d18959bb006cf5ba7b9c97b2c..e5c255315430157137430b2a3d521ac7ec3b5915 100644
+--- a/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs
++++ b/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs
+@@ -870,7 +870,10 @@ export class AsyncTabSwitcher {
+   onVisibilityChange() {
+     if (this.windowHidden) {
+       for (let [tab, state] of this.tabState) {
+-        if (!this.shouldDeactivateDocShell(tab.linkedBrowser)) {
++        if (
++          !this.shouldDeactivateDocShell(tab.linkedBrowser) ||
++          this.tabbrowser.keepsPlayingUnseen(tab.linkedBrowser)
++        ) {
+           continue;
+         }
+ 
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
-index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429289657f2 100644
+index 6787ab6028bebbf2df58f41134e91ecc600d2852..83f13eea140b87905dfbb78188ba2b250d559714 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs
 +++ b/browser/components/tabbrowser/Tabbrowser.sys.mjs
 @@ -35,6 +35,8 @@ const lazy = XPCOMUtils.declareLazy({
@@ -24401,7 +25053,15 @@ index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429
    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
    ReducedProtectionNotification:
      "resource:///modules/ReducedProtectionNotification.sys.mjs",
-@@ -7901,6 +7903,13 @@ export class Tabbrowser {
+@@ -251,6 +253,7 @@ export class Tabbrowser {
+       mozSystemGroup: true,
+     });
+     this.document.addEventListener("visibilitychange", this);
++    this.documentGlobal.addEventListener("TabAttrModified", this);
+     this.documentGlobal.addEventListener("framefocusrequested", this);
+     this.documentGlobal.addEventListener("activate", this);
+     this.documentGlobal.addEventListener("deactivate", this);
+@@ -7901,6 +7904,13 @@ export class Tabbrowser {
     *   When true, opens a newtab to prevent the window from closing.
     */
    replaceTabWithWindow(aTab, { replaceLastTab = false, ...features } = {}) {
@@ -24415,6 +25075,80 @@ index 6787ab6028bebbf2df58f41134e91ecc600d2852..2b901eeda5cf2c03906dbb0ce27b0429
      if (this.tabs.length == 1) {
        if (!replaceLastTab) {
          return null;
+@@ -9274,7 +9284,8 @@ export class Tabbrowser {
+       return this._switcher.shouldActivateDocShell(aBrowser);
+     }
+     return (
+-      (aBrowser == this.selectedBrowser && !this.document.hidden) ||
++      (aBrowser == this.selectedBrowser &&
++        (!this.document.hidden || this.keepsPlayingUnseen(aBrowser))) ||
+       this._printPreviewBrowsers.has(aBrowser) ||
+       lazy.PictureInPicture.isOriginatingBrowser(aBrowser) ||
+       this.splitViewBrowsers.includes(aBrowser)
+@@ -9517,10 +9528,53 @@ export class Tabbrowser {
+     aEvent.preventDefault();
+   }
+ 
++  /**
++   * Whether the page goes on as if it were seen while the window is off screen.
++   * Sites such as YouTube pause when they are told that they are hidden, so a
++   * page that plays sound isn't told. The window itself is not drawn.
++   *
++   * @param {MozBrowser} aBrowser
++   */
++  keepsPlayingUnseen(aBrowser) {
++    return (
++      aBrowser == this.selectedBrowser &&
++      Services.prefs.getBoolPref("widget.sailfish.pause-hidden-windows", false) &&
++      !Services.prefs.getBoolPref("media.suspend-unseen-video.enabled", false) &&
++      (this.selectedTab.soundPlaying || !!this._quietTimer)
++    );
++  }
++
++  on_TabAttrModified(aEvent) {
++    if (
++      aEvent.target != this.selectedTab ||
++      !this.document.hidden ||
++      !aEvent.detail.changed.includes("soundplaying")
++    ) {
++      return;
++    }
++    this.documentGlobal.clearTimeout(this._quietTimer);
++    this._quietTimer = 0;
++    if (
++      !this.selectedTab.soundPlaying &&
++      this.selectedBrowser.docShellIsActive
++    ) {
++      // Not at once: the next video or song of a list can take a while.
++      this._quietTimer = this.documentGlobal.setTimeout(() => {
++        this._quietTimer = 0;
++        this.on_visibilitychange();
++      }, 60000);
++    }
++  }
++
+   on_visibilitychange() {
++    if (!this.document.hidden) {
++      this.documentGlobal.clearTimeout(this._quietTimer);
++      this._quietTimer = 0;
++    }
+     if (!this._switcher) {
+-      const inactive = this.document.hidden;
+       for (const browser of this.selectedBrowsers) {
++        const inactive =
++          this.document.hidden && !this.keepsPlayingUnseen(browser);
+         browser.preserveLayers(inactive);
+         browser.docShellIsActive = !inactive;
+       }
+@@ -9904,6 +9958,8 @@ export class Tabbrowser {
+       });
+     }
+     this.document.removeEventListener("visibilitychange", this);
++    this.documentGlobal.removeEventListener("TabAttrModified", this);
++    this.documentGlobal.clearTimeout(this._quietTimer);
+     this.documentGlobal.removeEventListener("framefocusrequested", this);
+     this.documentGlobal.removeEventListener("activate", this);
+     this.documentGlobal.removeEventListener("deactivate", this);
 diff --git a/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml b/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml
 index 9a07481b8791f5740eaa2e664af8c499482bfb1e..3151ebc6964dd51bec6609719f0d47bc2bba0575 100644
 --- a/browser/components/tabbrowser/content/browser-allTabsMenu.inc.xhtml
@@ -24698,6 +25432,18 @@ index 82852e1a20700ae1d737f0481f28883d3d01c173..c9bcc8be04ebe72871b10b8da5e731fd
      return (
        (!result.heuristic && this.#canOpenInNewTarget(result)) ||
        !!this.#getResultMenuCommands(result)
+diff --git a/browser/extensions/newtab/common/Actions.mjs b/browser/extensions/newtab/common/Actions.mjs
+index 0d20c1d80eaa3da0419cfc051d42e5375b36c99d..bb7b5c8652b94c6186add58f788d606084410e26 100644
+--- a/browser/extensions/newtab/common/Actions.mjs
++++ b/browser/extensions/newtab/common/Actions.mjs
+@@ -127,6 +127,7 @@ for (const type of [
+   "OPEN_ABOUT_ADDONS_THEMES",
+   "OPEN_DOWNLOAD_FILE",
+   "OPEN_LINK",
++  "OPEN_PHONE_BOOKMARKS",
+   "OPEN_NEW_WINDOW",
+   "OPEN_PRIVATE_WINDOW",
+   "OPEN_WEBEXT_SETTINGS",
 diff --git a/browser/extensions/newtab/content-src/components/Base/_Grid.scss b/browser/extensions/newtab/content-src/components/Base/_Grid.scss
 index b21d7f9de5b6c3060f82c6b70eed1b94b37c0972..8eb5a7d6e303edaa95fac05f93cc768c9c2278db 100644
 --- a/browser/extensions/newtab/content-src/components/Base/_Grid.scss
@@ -24731,17 +25477,94 @@ index b21d7f9de5b6c3060f82c6b70eed1b94b37c0972..8eb5a7d6e303edaa95fac05f93cc768c
  // Fixed-width columns - always span the specified number
  .nova-enabled .col-1 {
    grid-column: span 1;
+diff --git a/browser/extensions/newtab/content-src/components/Search/_Search.scss b/browser/extensions/newtab/content-src/components/Search/_Search.scss
+index 8e30a4ad45cc6d16896123b834215409857389b2..785604e469bb01fa65213ab179e1c400c12cf4f2 100644
+--- a/browser/extensions/newtab/content-src/components/Search/_Search.scss
++++ b/browser/extensions/newtab/content-src/components/Search/_Search.scss
+@@ -209,6 +209,7 @@ $glyph-forward: url('chrome://browser/skin/forward.svg');
+     grid-column: 1 / -1;
+     margin-inline: auto;
+     width: calc(4 * var(--col-width) + 3 * var(--space-medium));
++    max-width: 100%;
+ 
+     // Keyed off the outer grid, not content-grid: the search is usually hoisted
+     // out of .content, so content-grid is no longer an ancestor. The two are
+diff --git a/browser/extensions/newtab/content-src/components/TopSites/TopSite.jsx b/browser/extensions/newtab/content-src/components/TopSites/TopSite.jsx
+index 8c7bcde2f81d5cafbd28c86e2fb163203cb7fdcb..35984f50c0f3eb64b7b4cc21b484039c94b62999 100644
+--- a/browser/extensions/newtab/content-src/components/TopSites/TopSite.jsx
++++ b/browser/extensions/newtab/content-src/components/TopSites/TopSite.jsx
+@@ -1064,7 +1064,39 @@ export class _TopSiteList extends React.PureComponent {
+     const maxNarrowVisibleIndex = props.TopSitesRows * 6;
+     const maxSmallVisibleIndex = props.TopSitesRows * 8;
+ 
++    const phone = this.props.Prefs.values.phoneBookmarks;
++    if (phone) {
++      topSitesUI.push(
++        <li className="top-site-outer phone-bookmarks" key="phone-bookmarks">
++          <div className="top-site-inner">
++            {/* eslint-disable-next-line jsx-a11y-x/anchor-is-valid */}
++            <a
++              className="top-site-button"
++              role="button"
++              tabIndex={0}
++              onClick={() =>
++                props.dispatch(ac.OnlyToMain({ type: at.OPEN_PHONE_BOOKMARKS }))
++              }
++            >
++              <div className="tile" aria-hidden={true}>
++                <div className="icon-stack">
++                  <div className="phone-bookmarks-icon" />
++                </div>
++              </div>
++              <div className="title">
++                <span className="title-label">Bookmarks</span>
++              </div>
++            </a>
++          </div>
++        </li>
++      );
++    }
++
+     for (let i = 0, l = topSites.length; i < l; i++) {
++      // Search engines are in the address bar.
++      if (phone && topSites[i]?.searchTopSite) {
++        continue;
++      }
+       // Zero-pin grouped drag: with no pins there are no slots to reorder, so
+       // open the pin area with one placeholder at the first pinnable slot.
+       if (decorations && i === decorations.zeroPinSlot) {
 diff --git a/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss b/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
-index 8368c44ef7458b5481317cb67149da2d5bd7016a..2862f3eec14a28244de19c8830a872a461794b10 100644
+index 8368c44ef7458b5481317cb67149da2d5bd7016a..7fe7da78055e41bd1cebc385647ed82042dc07fc 100644
 --- a/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
 +++ b/browser/extensions/newtab/content-src/styles/nova/_TopSites.scss
-@@ -29,6 +29,11 @@
+@@ -29,6 +29,32 @@
      display: none;
    }
  
 +  @media (width < #{$break-point-small}) {
-+    grid-template-columns: repeat(4, 1fr);
++    // Four on most phones, and fewer when the page is zoomed in.
++    grid-template-columns: repeat(auto-fill, minmax(var(--col-width), 1fr));
 +    margin-inline: 0;
++  }
++
++  .phone-bookmarks-icon {
++    width: 32px;
++    height: 32px;
++    background: url('chrome://browser/skin/bookmark.svg') center / contain no-repeat;
++    -moz-context-properties: fill;
++    fill: #ffbd4f;
++  }
++
++  // Wider than the tile, so that the word stays whole.
++  .phone-bookmarks .title .title-label {
++    width: max-content;
++    white-space: nowrap;
++    margin-inline: -8px;
++  }
++
++  .phone-bookmarks .icon-stack {
++    display: grid;
++    place-items: center;
 +  }
 +
    @include at-content-cols(8) {
@@ -24921,6 +25744,40 @@ index 0587828f6038799f3a22ee5dd504aa8cf90ccb9d..413325b43a3036e151245d80d1cb8635
 -</g>
 -</svg>
 +<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><image width="128" height="128" href="data:image/png;base64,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"/></svg>
+diff --git a/browser/extensions/newtab/lib/ActivityStream.sys.mjs b/browser/extensions/newtab/lib/ActivityStream.sys.mjs
+index 4e11004290e7de9fc320607dda9a2ff704a25988..a89096d438dcf65ac2303d90c70fff50ed85841d 100644
+--- a/browser/extensions/newtab/lib/ActivityStream.sys.mjs
++++ b/browser/extensions/newtab/lib/ActivityStream.sys.mjs
+@@ -990,6 +990,13 @@ export const PREFS_CONFIG = new Map([
+       }),
+     },
+   ],
++  [
++    "phoneBookmarks",
++    {
++      title: "Start the shortcuts with the bookmarks, in the phone layout",
++      value: false,
++    },
++  ],
+   [
+     "showSearch",
+     {
+diff --git a/browser/extensions/newtab/lib/PlacesFeed.sys.mjs b/browser/extensions/newtab/lib/PlacesFeed.sys.mjs
+index 79ef448c1c28122bef51d14747c6e34d4d357912..7a418adc3231bc871fcc92bd10d56b5acc823f89 100644
+--- a/browser/extensions/newtab/lib/PlacesFeed.sys.mjs
++++ b/browser/extensions/newtab/lib/PlacesFeed.sys.mjs
+@@ -466,6 +466,11 @@ export class PlacesFeed {
+         this.openLink(action, action.data.where);
+         break;
+       }
++      case at.OPEN_PHONE_BOOKMARKS:
++        action._target.browser.documentGlobal.PlacesCommandHook.showPlacesOrganizer(
++          "AllBookmarks"
++        );
++        break;
+     }
+   }
+ }
 diff --git a/browser/locales/en-US/browser/aboutDialog.ftl b/browser/locales/en-US/browser/aboutDialog.ftl
 index 1b30273aa05fec52d98276ee70ad43be63f985b0..6bc6513e6a7acd3da1306fd71c03541d1cff1172 100644
 --- a/browser/locales/en-US/browser/aboutDialog.ftl
@@ -25042,10 +25899,10 @@ index 787bc2c17d18f9a04d8e8d1babf62b21901bf56f..efa960c5ebce1df6e58e382ecae15e76
    skin/classic/browser/menupanel.css                           (../shared/menupanel.css)
 diff --git a/browser/themes/shared/phone-layout.css b/browser/themes/shared/phone-layout.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a3dcb1694fa3388334bdbecc5da9484a28e0c21
+index 0000000000000000000000000000000000000000..0d19dca1f91599c06cca1687ce5e7dece31aad2f
 --- /dev/null
 +++ b/browser/themes/shared/phone-layout.css
-@@ -0,0 +1,1806 @@
+@@ -0,0 +1,1854 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -26173,6 +27030,7 @@ index 0000000000000000000000000000000000000000..0a3dcb1694fa3388334bdbecc5da9484
 +  }
 +
 +  .phone-card {
++    position: relative;
 +    display: flex;
 +    flex-direction: column;
 +    min-width: 0;
@@ -26233,6 +27091,35 @@ index 0000000000000000000000000000000000000000..0a3dcb1694fa3388334bdbecc5da9484
 +      width: 38px;
 +      height: 38px;
 +      margin: 71px auto;
++    }
++  }
++
++  .phone-overlay .phone-card-sound {
++    position: absolute;
++    inset-block-end: 6px;
++    inset-inline-end: 6px;
++    width: 44px;
++    height: 44px;
++    min-width: 0;
++    min-height: 0;
++    padding: 0;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    border-radius: 50%;
++    background: #2b2a33;
++    color: #fbfbfe;
++    box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
++
++    &[hidden] {
++      display: none;
++    }
++
++    > img {
++      width: 24px;
++      height: 24px;
++      -moz-context-properties: fill;
++      fill: currentColor;
 +    }
 +  }
 +
@@ -26852,6 +27739,24 @@ index 0000000000000000000000000000000000000000..0a3dcb1694fa3388334bdbecc5da9484
 +    }
 +  }
 +}
++
++/* A speaker on the tabs button while another tab plays sound. */
++@media -moz-pref("browser.window.phone-layout") {
++  #alltabs-button[othersound]::before {
++    content: "";
++    position: absolute;
++    inset-block-start: 4px;
++    inset-inline-end: 1px;
++    width: 16px;
++    height: 16px;
++    border-radius: 50%;
++    background: var(--toolbar-bgcolor, Canvas) url("resource://content-accessible/media/audio.svg") center / 14px no-repeat;
++    -moz-context-properties: fill;
++    fill: currentColor;
++    pointer-events: none;
++    z-index: 1;
++  }
++}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
 index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..08bb736c4ef641bf0ee75fd3f8d3ac01456e15b3 100644
 --- a/browser/themes/shared/preferences/preferences.css
@@ -27101,7 +28006,7 @@ index 48257a264ee0a5e42bcbbe2f37c26d6ec91aa32d..ea0608b4d6228d4e5cc64ca527c425b6
      }
    } else {
 diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
-index 78cadd5a68082a41a3346790395c2ef39fa30b0e..9962fb543254b5d6d737a3928c99a63a806524e2 100644
+index 78cadd5a68082a41a3346790395c2ef39fa30b0e..2f3827e029b2b602e4528baca8dfd782f09ee981 100644
 --- a/modules/libpref/init/StaticPrefList.yaml
 +++ b/modules/libpref/init/StaticPrefList.yaml
 @@ -716,6 +716,13 @@
@@ -27159,7 +28064,28 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..9962fb543254b5d6d737a3928c99a63a
  # [Windows] Whether registry FontSubstitutes entries are used unconditionally,
  # or only if the original font is not available.
  #if defined(XP_WIN)
-@@ -16027,6 +16054,13 @@
+@@ -13704,6 +13731,20 @@
+   value: false
+   mirror: always
+ 
++# Whether videos without sound are paused while their tab is hidden. They go on
++# when it is shown again.
++- name: media.suspend-hidden-silent-video.enabled
++  type: bool
++  value: false
++  mirror: always
++
++# Whether all videos are paused while their tab is hidden or their window does
++# not have the focus.
++- name: media.suspend-unseen-video.enabled
++  type: bool
++  value: false
++  mirror: always
++
+ # Whether to suspend decoding of videos in background tabs.
+ - name: media.suspend-background-video.enabled
+   type: RelaxedAtomicBool
+@@ -16027,6 +16068,13 @@
    value: false
    mirror: always
  
@@ -27173,7 +28099,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..9962fb543254b5d6d737a3928c99a63a
  - name: network.dns.disablePrefetchFromHTTPS
    type: bool
    value: false
-@@ -21570,6 +21604,28 @@
+@@ -21570,6 +21618,28 @@
    value: true
    mirror: always
  
@@ -27202,7 +28128,7 @@ index 78cadd5a68082a41a3346790395c2ef39fa30b0e..9962fb543254b5d6d737a3928c99a63a
  #ifdef MOZ_WAYLAND
  - name: widget.wayland.fractional-scale.enabled
    type: bool
-@@ -21614,12 +21670,28 @@
+@@ -21614,12 +21684,28 @@
    value: true
    mirror: once
  

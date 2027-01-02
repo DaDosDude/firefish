@@ -1,9 +1,9 @@
 diff --git a/browser/components/customizableui/PhoneCover.sys.mjs b/browser/components/customizableui/PhoneCover.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007e7548d6d
+index 0000000000000000000000000000000000000000..06d2d3871b232910864d40e315b344cfdf0c278b
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneCover.sys.mjs
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,439 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -37,6 +37,8 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +const UPDATE_DELAY_MS = 400;
 +const ICON_TIMEOUT_MS = 1500;
 +const ICON_SIZE = 64;
++// After all windows went off screen, memory that can be made again is freed.
++const FREE_MEMORY_DELAY_MS = 5 * 60 * 1000;
 +const LOGO = "chrome://branding/content/about-logo.png";
 +const LOGO_SIZE = 92;
 +const DEFAULT_ICON = "chrome://global/skin/icons/defaultFavicon.svg";
@@ -46,6 +48,8 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +ChromeUtils.defineESModuleGetters(lazy, {
 +  PhoneLayout: "moz-src:///browser/components/customizableui/PhoneLayout.sys.mjs",
 +  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
++  clearTimeout: "resource://gre/modules/Timer.sys.mjs",
++  setTimeout: "resource://gre/modules/Timer.sys.mjs",
 +});
 +
 +function roundedRect(ctx, x, y, w, h, r) {
@@ -55,6 +59,21 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +
 +export const PhoneCover = {
 +  _covers: new Map(),
++  _freeMemoryTimer: null,
++
++  /**
++   * Frees caches once when no window has been on the screen for a while.
++   */
++  visibilityChanged() {
++    lazy.clearTimeout(this._freeMemoryTimer);
++    this._freeMemoryTimer = null;
++    if ([...this._covers.keys()].every(win => win.document.hidden)) {
++      this._freeMemoryTimer = lazy.setTimeout(() => {
++        this._freeMemoryTimer = null;
++        Services.obs.notifyObservers(null, "memory-pressure", "heap-minimize");
++      }, FREE_MEMORY_DELAY_MS);
++    }
++  },
 +
 +  isEnabled() {
 +    return (
@@ -96,6 +115,7 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +    for (let type of TAB_EVENTS) {
 +      win.addEventListener(type, entry);
 +    }
++    win.document.addEventListener("visibilitychange", entry);
 +    entry.watchFullscreen();
 +    entry.scheduleUpdate(0);
 +  },
@@ -113,12 +133,14 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +    for (let type of TAB_EVENTS) {
 +      win.removeEventListener(type, entry);
 +    }
++    win.document.removeEventListener("visibilitychange", entry);
 +    win.clearTimeout(entry.timer);
 +    entry.fullscreenObserver.disconnect();
 +    entry.cover.shutdown();
 +    entry.cover = entry.timer = null;
 +    entry.icons.clear();
 +    this._covers.delete(win);
++    this.visibilityChanged();
 +    if (!this._covers.size) {
 +      Services.obs.removeObserver(this, TOPIC_ACTION);
 +      Services.obs.removeObserver(this, TOPIC_QUIT);
@@ -166,6 +188,10 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +  }
 +
 +  handleEvent(event) {
++    if (event.type == "visibilitychange") {
++      PhoneCover.visibilityChanged();
++      return;
++    }
 +    if (
 +      event.type == "TabAttrModified" &&
 +      !event.detail.changed.includes("image") &&
@@ -419,10 +445,10 @@ index 0000000000000000000000000000000000000000..b626edc1b9b00e671d8d73b51e41d007
 +}
 diff --git a/widget/gtk/SailfishCover.cpp b/widget/gtk/SailfishCover.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa294359121806b92
+index 0000000000000000000000000000000000000000..1ed17ecb2074d96b5942311d9ee8873e9c141fd3
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.cpp
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,620 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -438,10 +464,12 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +#include "WidgetUtils.h"
 +#include "js/experimental/TypedData.h"
 +#include "mozilla/Logging.h"
++#include "mozilla/Preferences.h"
 +#include "mozilla/Services.h"
 +#include "mozilla/widget/qt-surface-extension-client-protocol.h"
 +#include "nsIObserverService.h"
 +#include "nsIWidget.h"
++#include "WindowOcclusionState.h"
 +#include "nsPIDOMWindow.h"
 +#include "jsapi.h"
 +#include "js/GCAPI.h"
@@ -458,6 +486,8 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +// Window ids are local to the client; the main window refers to the cover by
 +// "__winref:<id>". Every cover instance takes two new ones.
 +static uint32_t sNextWinId = 1;
++// After the window went off screen, so not for a glance at the home screen.
++static constexpr guint kHiddenDelayMs = 1000;
 +static constexpr int kCoverWidth = 446;
 +static constexpr int kCoverHeight = 714;
 +static const char kActionXml[] =
@@ -534,6 +564,42 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +  if (!self->mShuttingDown && self->mMainShell) {
 +    gtk_window_close(GTK_WINDOW(self->mMainShell));
 +  }
++}
++
++// The value is a QWindow::Visibility: hidden behind another app or with the
++// screen off, or minimized to a card in the switcher, which shows the cover.
++// Nothing else tells Gecko on Wayland, and it would go on as if the page were
++// on the screen.
++void SailfishCover::OnMainVisibility(void* aData, qt_extended_surface*,
++                                     int32_t aVisible) {
++  auto* self = static_cast<SailfishCover*>(aData);
++  const bool hidden = aVisible == 0 || aVisible == 3;
++  if (self->mHiddenId) {
++    g_source_remove(self->mHiddenId);
++    self->mHiddenId = 0;
++  }
++  if (!hidden) {
++    self->SetMainHidden(false);
++  } else if (Preferences::GetBool("widget.sailfish.pause-hidden-windows",
++                                  false)) {
++    self->mHiddenId = g_timeout_add(kHiddenDelayMs, OnHiddenTimeout, self);
++  }
++}
++
++gboolean SailfishCover::OnHiddenTimeout(gpointer aData) {
++  auto* self = static_cast<SailfishCover*>(aData);
++  self->mHiddenId = 0;
++  self->SetMainHidden(true);
++  return G_SOURCE_REMOVE;
++}
++
++void SailfishCover::SetMainHidden(bool aHidden) {
++  if (mShuttingDown || !mMainWidget) {
++    return;
++  }
++  nsCOMPtr<nsIWidget> widget = mMainWidget;
++  widget->NotifyOcclusionState(aHidden ? widget::OcclusionState::OCCLUDED
++                                       : widget::OcclusionState::VISIBLE);
 +}
 +
 +static void AddLogListener(qt_extended_surface* aSurface, const char* aWhich) {
@@ -691,9 +757,7 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +  }
 +  mMainSurface = qt_surface_extension_get_extended_surface(mExtension, aSurface);
 +  static const qt_extended_surface_listener listener = {
-+      [](void*, qt_extended_surface* aExt, int32_t aVisible) {
-+        LogVisibility(const_cast<char*>("main"), aExt, aVisible);
-+      },
++      OnMainVisibility,
 +      [](void*, qt_extended_surface* aExt, const char* aName, wl_array* aValue) {
 +        LogProperty(const_cast<char*>("main"), aExt, aName, aValue);
 +      },
@@ -961,6 +1025,10 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +    g_source_remove(mRecreateId);
 +    mRecreateId = 0;
 +  }
++  if (mHiddenId) {
++    g_source_remove(mHiddenId);
++    mHiddenId = 0;
++  }
 +  if (mMainShell) {
 +    g_signal_handlers_disconnect_by_data(mMainShell, this);
 +    g_object_remove_weak_pointer(G_OBJECT(mMainShell),
@@ -1003,10 +1071,10 @@ index 0000000000000000000000000000000000000000..0f0e97e677082fbab2e69b8fa2943591
 +}
 diff --git a/widget/gtk/SailfishCover.h b/widget/gtk/SailfishCover.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1540075982641cc106c783e52b310cdfbe841ad2
+index 0000000000000000000000000000000000000000..82e05c161f091ca0afa8fe907d6fbf8ecd5aeeba
 --- /dev/null
 +++ b/widget/gtk/SailfishCover.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -1064,6 +1132,9 @@ index 0000000000000000000000000000000000000000..1540075982641cc106c783e52b310cdf
 +                           GDBusMethodInvocation* aInvocation, gpointer aData);
 +
 +  static void OnMainClose(void* aData, qt_extended_surface* aSurface);
++  static void OnMainVisibility(void* aData, qt_extended_surface* aSurface,
++                               int32_t aVisible);
++  static gboolean OnHiddenTimeout(gpointer aData);
 +  static void OnMainMapChange(GtkWidget* aWidget, gpointer aData);
 +  static gboolean OnCoverDelete(GtkWidget* aWidget, GdkEvent* aEvent,
 +                                gpointer aData);
@@ -1079,6 +1150,7 @@ index 0000000000000000000000000000000000000000..1540075982641cc106c783e52b310cdf
 +  // properties lipstick needs, so they are sent again for every new surface.
 +  void EnsureMainTags();
 +  void TagMainSurface(wl_surface* aSurface);
++  void SetMainHidden(bool aHidden);
 +  void OwnActionName();
 +  void OnAction(int32_t aId);
 +
@@ -1096,6 +1168,7 @@ index 0000000000000000000000000000000000000000..1540075982641cc106c783e52b310cdf
 +  wl_surface* mTaggedMainSurface = nullptr;
 +  GtkWidget* mCoverWindow = nullptr;
 +  guint mRecreateId = 0;
++  guint mHiddenId = 0;
 +  bool mShuttingDown = false;
 +  cairo_surface_t* mImage = nullptr;
 +  guint mNameOwnerId = 0;

@@ -3,6 +3,11 @@
 pref("layout.css.devPixelsPerPx", "2.4");
 pref("browser.uidensity", 2);
 pref("dom.w3c_touch_events.enabled", 1);
+// Sites can ask whether there is a touchscreen, and otherwise show their version for a mouse. As on Android:
+// a finger (1) is the only pointer, and it can not hover.
+pref("dom.w3c_touch_events.legacy_apis.enabled", true);
+pref("ui.primaryPointerCapabilities", 1);
+pref("ui.allPointerCapabilities", 1);
 pref("apz.allow_zooming", true);
 pref("browser.tabs.inTitlebar", 1);
 pref("widget.gtk.overlay-scrollbars.enabled", true);
@@ -112,3 +117,40 @@ pref("ui.font.-moz-list", "Liberation Sans");
 pref("ui.font.-moz-list.size", "15");
 pref("ui.font.-moz-field", "Liberation Sans");
 pref("ui.font.-moz-field.size", "15");
+
+// The home page: the bookmarks are the first tile, and the address bar is the search box.
+pref("browser.newtabpage.activity-stream.phoneBookmarks", true);
+pref("browser.newtabpage.activity-stream.showSearch", false);
+pref("browser.window.phone-layout.newtab-bookmarks", false);
+
+// Sync leaves the home page and new tabs alone: they are different on a computer.
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.showSearch", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.showSponsored", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.showSponsoredTopSites", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.feeds.topsites", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.topSitesRows", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.feeds.section.topstories", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.section.topstories.rows", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.feeds.section.highlights", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.section.highlights.includeVisited", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.section.highlights.includeBookmarks", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.section.highlights.includeDownloads", false);
+pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.section.highlights.rows", false);
+pref("services.sync.prefs.sync.browser.newtabpage.enabled", false);
+pref("services.sync.prefs.sync.browser.newtabpage.pinned", false);
+pref("services.sync.prefs.sync.browser.startup.homepage", false);
+pref("services.sync.prefs.sync.browser.startup.page", false);
+
+// Larger text on sites without a version for phones, like Firefox for Android.
+pref("font.size.inflation.minTwips", 120);
+
+// Short clips without sound, as on news sites, do not play on in tabs that you do not see.
+pref("media.suspend-hidden-silent-video.enabled", true);
+
+// Behind another app, on a card of the home screen or with the screen off, nothing is drawn and pages slow down,
+// as in a tab that is not selected. Sound goes on.
+pref("widget.sailfish.pause-hidden-windows", true);
+// When the phone runs out of memory, tabs that were not used for a while are unloaded. They load again when opened.
+pref("browser.tabs.unloadOnLowMemory", true);

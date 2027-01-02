@@ -55,7 +55,7 @@ body:
     attributes:
       label: Firefish version
       description: Harpoon shows it, or run `rpm -q firefish` in the terminal.
-      placeholder: 162.0.2.5
+      placeholder: 162.0.2.6
     validations:
       required: true
   - type: textarea

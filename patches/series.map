@@ -67,3 +67,6 @@
 
 0011-hosts-file-index-and-faster-start.patch netwerk/dns/*
 0011-hosts-file-index-and-faster-start.patch toolkit/profile/nsProfileLock.cpp
+
+0012-pause-unseen-video.patch dom/media/mediaelement/*
+0012-pause-unseen-video.patch docshell/base/BrowsingContext.cpp

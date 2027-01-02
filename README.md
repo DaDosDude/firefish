@@ -36,7 +36,8 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - Fast with a big ad blocking hosts file
 
 **Tabs**
-- Tab overview with a picture of every tab
+- Tab overview with a picture of every tab, and a speaker on the tab that plays sound: tap it to mute
+- A new tab opens the home page, your bookmarks or a blank page
 - Your tabs come back when you open the app again, with the last page in view right away
 - Swiping back in a tab opened from a link closes it and returns to where you were
 
@@ -49,6 +50,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 **Sailfish OS**
 - Cover with the number of open tabs, their icons and a new tab button
 - Works with the Sailfish keyboard, and rotates with the phone
+- Rests while you use another app or the screen is off; sound keeps playing
 - Runs in the Sailfish sandbox
 
 ## Good to know
@@ -60,6 +62,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
   Restart the phone once after the first installation, or Firefish stays in portrait.
 - The place of the address bar, and whether it hides while you scroll, are in Settings > Customize.
   So are the display size, the text size and a button for extensions.
+- To pause all videos when you go to another tab or app, switch on Settings > Tabs > Pause videos you don't see.
 - Black window or a crash at the start: add `user_pref("gfx.webrender.software", true);` to `user.js` in the `profile`
   folder (see Privacy) to switch the GPU off, and please report it.
 

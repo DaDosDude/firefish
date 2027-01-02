@@ -1,0 +1,98 @@
+diff --git a/docshell/base/BrowsingContext.cpp b/docshell/base/BrowsingContext.cpp
+index 15d27c3948038436782d0817f26ed8c737139048..3226cf2d61c2331b6000061a2e8884fb5c665983 100644
+--- a/docshell/base/BrowsingContext.cpp
++++ b/docshell/base/BrowsingContext.cpp
+@@ -3841,6 +3841,10 @@ void BrowsingContext::DidSet(FieldIndex<IDX_IsActiveBrowserWindowInternal>,
+                    BrowsingContext* aContext) MOZ_CAN_RUN_SCRIPT_BOUNDARY {
+     if (RefPtr<Document> doc = aContext->GetExtantDocument()) {
+       doc->UpdateDocumentStates(DocumentState::WINDOW_INACTIVE, true);
++      if (StaticPrefs::media_suspend_unseen_video_enabled()) {
++        // Videos can pause without the focus.
++        doc->NotifyActivityChanged();
++      }
+ 
+       const RefPtr<nsGlobalWindowInner> win =
+           nsGlobalWindowInner::Cast(doc->GetInnerWindow());
+diff --git a/dom/media/mediaelement/HTMLMediaElement.cpp b/dom/media/mediaelement/HTMLMediaElement.cpp
+index 185276bd43e7040fa46f0fef8edb722f78eec55e..3df74f036c681b5b58a12c552973c45b78e93787 100644
+--- a/dom/media/mediaelement/HTMLMediaElement.cpp
++++ b/dom/media/mediaelement/HTMLMediaElement.cpp
+@@ -2699,6 +2699,10 @@ void HTMLMediaElement::AbortExistingLoads() {
+   mSuspendedForPreloadNone = false;
+   mDownloadSuspendedByCache = false;
+   mMediaInfo = MediaInfo();
++  if (mSuspendedByInactiveDocOrDocshell) {
++    // The next resource can have sound (see ShouldSuspendUnseenVideo).
++    NotifyOwnerDocumentActivityChanged();
++  }
+   mIsEncrypted = false;
+   mPendingEncryptedInitData.Reset();
+   mWaitingForKey = NOT_WAITING_FOR_KEY;
+@@ -4010,6 +4014,11 @@ void HTMLMediaElement::SetVolumeInternal() {
+   NotifyAudioPlaybackChanged(
+       AudioChannelService::AudibleChangedReasons::eVolumeChanged);
+   mEffectiveVolumeChangeEvent.Notify(effectiveVolume);
++
++  // The page can turn on the sound of a silent video in a hidden tab.
++  if (mSuspendedByInactiveDocOrDocshell) {
++    NotifyOwnerDocumentActivityChanged();
++  }
+ }
+ 
+ static const char* MutedReasonToStr(HTMLMediaElement::MutedReasons aReason) {
+@@ -7634,6 +7643,29 @@ bool HTMLMediaElement::IsBeingDestroyed() {
+   return isBeingDestroyed;
+ }
+ 
++bool HTMLMediaElement::ShouldSuspendUnseenVideo() const {
++  // Without metadata it is not known yet whether there is sound.
++  if (!mDecoder || mSrcStream || !HasVideo()) {
++    return false;
++  }
++  const bool always = StaticPrefs::media_suspend_unseen_video_enabled();
++  bool unseen = OwnerDoc()->Hidden();
++  if (!unseen && always) {
++    BrowsingContext* bc = OwnerDoc()->GetBrowsingContext();
++    unseen = bc && !bc->GetIsActiveBrowserWindow();
++  }
++  if (!unseen ||
++      !(always || StaticPrefs::media_suspend_hidden_silent_video_enabled())) {
++    return false;
++  }
++  const HTMLVideoElement* video = HTMLVideoElement::FromNode(this);
++  // Picture-in-Picture shows a clone.
++  if (!video || video->IsCloningElementVisually()) {
++    return false;
++  }
++  return always || !HasAudio() || mMuted || std::fabs(Volume()) <= 1e-7;
++}
++
+ bool HTMLMediaElement::ShouldBeSuspendedByInactiveDocShell() const {
+   BrowsingContext* bc = OwnerDoc()->GetBrowsingContext();
+   return bc && !bc->IsActive() && bc->Top()->GetSuspendMediaWhenInactive();
+@@ -7648,7 +7680,8 @@ void HTMLMediaElement::NotifyOwnerDocumentActivityChanged() {
+   // been set to hidden and explicitly wants to suspend media. In those cases,
+   // the media would be not visible and we don't want them to continue playing.
+   bool shouldSuspend =
+-      !OwnerDoc()->IsActive() || ShouldBeSuspendedByInactiveDocShell();
++      !OwnerDoc()->IsActive() || ShouldBeSuspendedByInactiveDocShell() ||
++      ShouldSuspendUnseenVideo();
+   SuspendOrResumeElement(shouldSuspend);
+ 
+   // If the owning document has become inactive we should shutdown the CDM.
+diff --git a/dom/media/mediaelement/HTMLMediaElement.h b/dom/media/mediaelement/HTMLMediaElement.h
+index 25f039d83b22855e3d13c8fee242612f2f61430c..d83f0bc9bed8cc6893beaf31153f20a2aa544006 100644
+--- a/dom/media/mediaelement/HTMLMediaElement.h
++++ b/dom/media/mediaelement/HTMLMediaElement.h
+@@ -2005,6 +2005,11 @@ class HTMLMediaElement : public nsGenericHTMLElement,
+   // playing in that shell.
+   bool ShouldBeSuspendedByInactiveDocShell() const;
+ 
++  // Return true for a video without sound in a hidden tab, which nobody can
++  // see or hear. With media.suspend-unseen-video.enabled also for a video with
++  // sound, and while the window does not have the focus.
++  bool ShouldSuspendUnseenVideo() const;
++
+   // For debugging bug 1407148.
+   void AssertReadyStateIsNothing();
+ 
