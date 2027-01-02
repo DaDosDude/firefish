@@ -1,0 +1,101 @@
+diff --git a/security/manager/ssl/EnterpriseRoots.cpp b/security/manager/ssl/EnterpriseRoots.cpp
+index 3c1ada122e8b09f5845893a1c0030714614ad154..e17ce6f7d30f59e9b9f702966e8019421dbffb74 100644
+--- a/security/manager/ssl/EnterpriseRoots.cpp
++++ b/security/manager/ssl/EnterpriseRoots.cpp
+@@ -12,6 +12,14 @@
+ #include "nsCRT.h"
+ #include "nsThreadUtils.h"
+ 
++#ifdef MOZ_WIDGET_GTK
++#  include "mozilla/Base64.h"
++#  include "nsIFile.h"
++#  include "nsNetUtil.h"
++#  include "nsStreamUtils.h"
++#  include "nsTHashSet.h"
++#endif  // MOZ_WIDGET_GTK
++
+ #ifdef MOZ_WIDGET_ANDROID
+ #  include "mozilla/java/EnterpriseRootsWrappers.h"
+ #endif  // MOZ_WIDGET_ANDROID
+@@ -495,6 +503,72 @@ void GatherEnterpriseCertsAndroid(nsTArray<EnterpriseCert>& certs,
+ }
+ #endif  // MOZ_WIDGET_ANDROID
+ 
++#ifdef MOZ_WIDGET_GTK
++// Calls aCallback with the base64 text, without line breaks, of every
++// certificate in a file. p11-kit files have them in the same form as PEM files.
++template <typename Callback>
++static nsresult ForEachCertInFile(const nsACString& aPath,
++                                  Callback&& aCallback) {
++  nsCOMPtr<nsIFile> file;
++  nsresult rv = NS_NewNativeLocalFile(aPath, getter_AddRefs(file));
++  NS_ENSURE_SUCCESS(rv, rv);
++  nsCOMPtr<nsIInputStream> stream;
++  rv = NS_NewLocalFileInputStream(getter_AddRefs(stream), file);
++  if (NS_FAILED(rv)) {
++    return rv;
++  }
++  nsAutoCString data;
++  rv = NS_ConsumeStream(stream, UINT32_MAX, data);
++  NS_ENSURE_SUCCESS(rv, rv);
++
++  constexpr auto kBegin = "-----BEGIN CERTIFICATE-----"_ns;
++  constexpr auto kEnd = "-----END CERTIFICATE-----"_ns;
++  int32_t pos = 0;
++  while ((pos = data.Find(kBegin, pos)) != kNotFound) {
++    pos += kBegin.Length();
++    const int32_t end = data.Find(kEnd, pos);
++    if (end == kNotFound) {
++      break;
++    }
++    nsAutoCString base64(Substring(data, pos, end - pos));
++    base64.StripWhitespace();
++    aCallback(base64);
++    pos = end + kEnd.Length();
++  }
++  return NS_OK;
++}
++
++// Sailfish OS, like Fedora, keeps the certificates it trusts for websites in
++// one file, which update-ca-trust makes from Mozilla's list and the
++// certificates that were added to the phone. Only the added ones are taken:
++// for the others Firefox's own list is newer and knows more about them.
++static void GatherEnterpriseCertsSailfish(nsTArray<EnterpriseCert>& certs,
++                                          UniqueSECMODModule& rootsModule) {
++  nsTHashSet<nsCString> shipped;
++  nsresult rv = ForEachCertInFile(
++      "/usr/share/pki/ca-trust-source/ca-bundle.trust.p11-kit"_ns,
++      [&](const nsACString& aCert) { shipped.Insert(aCert); });
++  if (NS_FAILED(rv) || shipped.IsEmpty()) {
++    return;
++  }
++  ForEachCertInFile(
++      "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"_ns,
++      [&](const nsACString& aCert) {
++        nsAutoCString der;
++        if (shipped.Contains(aCert) || NS_FAILED(Base64Decode(aCert, der))) {
++          return;
++        }
++        EnterpriseCert cert(reinterpret_cast<const uint8_t*>(der.get()),
++                            der.Length(), true);
++        if (!cert.IsKnownRoot(rootsModule)) {
++          certs.AppendElement(std::move(cert));
++        }
++      });
++  MOZ_LOG(gPIPNSSLog, LogLevel::Debug,
++          ("imported %zu certs", size_t(certs.Length())));
++}
++#endif  // MOZ_WIDGET_GTK
++
+ nsresult GatherEnterpriseCerts(nsTArray<EnterpriseCert>& certs) {
+   MOZ_ASSERT(!NS_IsMainThread());
+   if (NS_IsMainThread()) {
+@@ -515,5 +589,8 @@ nsresult GatherEnterpriseCerts(nsTArray<EnterpriseCert>& certs) {
+ #ifdef MOZ_WIDGET_ANDROID
+   GatherEnterpriseCertsAndroid(certs, rootsModule);
+ #endif  // MOZ_WIDGET_ANDROID
++#ifdef MOZ_WIDGET_GTK
++  GatherEnterpriseCertsSailfish(certs, rootsModule);
++#endif  // MOZ_WIDGET_GTK
+   return NS_OK;
+ }

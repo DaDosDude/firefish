@@ -13,8 +13,28 @@ index 15d27c3948038436782d0817f26ed8c737139048..3226cf2d61c2331b6000061a2e8884fb
  
        const RefPtr<nsGlobalWindowInner> win =
            nsGlobalWindowInner::Cast(doc->GetInnerWindow());
+diff --git a/dom/media/mediacontrol/ContentPlaybackController.cpp b/dom/media/mediacontrol/ContentPlaybackController.cpp
+index 39e62ebe6f8330f706151f77059f24c55a559b3f..dae2aa7a7e8954eaa56f41ea139ba050a95581d3 100644
+--- a/dom/media/mediacontrol/ContentPlaybackController.cpp
++++ b/dom/media/mediacontrol/ContentPlaybackController.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "MediaControlUtils.h"
+ #include "mozilla/dom/ContentMediaController.h"
++#include "mozilla/dom/HTMLMediaElement.h"
+ #include "mozilla/dom/MediaSession.h"
+ #include "mozilla/dom/Navigator.h"
+ #include "mozilla/dom/WindowContext.h"
+@@ -95,6 +96,7 @@ void ContentPlaybackController::Focus() {
+ }
+ 
+ void ContentPlaybackController::Play() {
++  HTMLMediaElement::NotePlayKey();
+   const MediaSessionAction action = MediaSessionAction::Play;
+   RefPtr<MediaSession> session = GetMediaSession();
+   if (IsMediaSessionActionSupported(action)) {
 diff --git a/dom/media/mediaelement/HTMLMediaElement.cpp b/dom/media/mediaelement/HTMLMediaElement.cpp
-index 185276bd43e7040fa46f0fef8edb722f78eec55e..3df74f036c681b5b58a12c552973c45b78e93787 100644
+index 185276bd43e7040fa46f0fef8edb722f78eec55e..cc0d595bb8a6ee3168007242f4719a519bcfb5d0 100644
 --- a/dom/media/mediaelement/HTMLMediaElement.cpp
 +++ b/dom/media/mediaelement/HTMLMediaElement.cpp
 @@ -2699,6 +2699,10 @@ void HTMLMediaElement::AbortExistingLoads() {
@@ -40,21 +60,79 @@ index 185276bd43e7040fa46f0fef8edb722f78eec55e..3df74f036c681b5b58a12c552973c45b
  }
  
  static const char* MutedReasonToStr(HTMLMediaElement::MutedReasons aReason) {
-@@ -7634,6 +7643,29 @@ bool HTMLMediaElement::IsBeingDestroyed() {
+@@ -5195,6 +5204,9 @@ void HTMLMediaElement::SetPlayedOrSeeked(bool aValue) {
+ 
+ void HTMLMediaElement::NotifyXPCOMShutdown() { ShutdownDecoder(); }
+ 
++// See NotePlayKey().
++static TimeStamp sLastPlayKey;
++
+ already_AddRefed<Promise> HTMLMediaElement::Play(ErrorResult& aRv) {
+   LOG(LogLevel::Debug, ("{} Play() called by JS readyState={}", fmt::ptr(this),
+                         mReadyState.Ref()));
+@@ -5242,6 +5254,13 @@ already_AddRefed<Promise> HTMLMediaElement::Play(ErrorResult& aRv) {
+     mLazyLoadingCompleted = true;
+   }
+ 
++  if (!mPlayUnseen && sLastPlayKey &&
++      TimeStamp::Now() - sLastPlayKey < TimeDuration::FromSeconds(3) &&
++      IsUnseen()) {
++    mPlayUnseen = true;
++    NotifyOwnerDocumentActivityChanged();
++  }
++
+   if (ShouldBeSuspendedByInactiveDocShell()) {
+     LOG(LogLevel::Debug,
+         ("{} no allow to play by the docShell for now", fmt::ptr(this)));
+@@ -7598,7 +7617,14 @@ void HTMLMediaElement::SuspendOrResumeElement(bool aSuspendElement) {
+     mEventBlocker->SetBlockEventDelivery(true);
+     // We won't want to resume media element from the bfcache.
+     ClearResumeDelayedMediaPlaybackAgentIfNeeded();
+-    mMediaControlKeyListener->StopIfNeeded();
++    if (OwnerDoc()->IsActive() && ShouldSuspendUnseenVideo()) {
++      // Stay in the media controls, as paused, so that it can be played there.
++      if (mMediaControlKeyListener->IsStarted()) {
++        mMediaControlKeyListener->NotifyMediaStoppedPlaying();
++      }
++    } else {
++      mMediaControlKeyListener->StopIfNeeded();
++    }
+   } else {
+     if (mDecoder) {
+       mDecoder->Resume();
+@@ -7616,6 +7642,9 @@ void HTMLMediaElement::SuspendOrResumeElement(bool aSuspendElement) {
+       MaybeNotifyAutoplayBlocked();
+     }
+     StartMediaControlKeyListenerIfNeeded();
++    if (!mPaused && mMediaControlKeyListener->IsStarted()) {
++      mMediaControlKeyListener->NotifyMediaStartedPlaying();
++    }
+   }
+   if (StaticPrefs::media_testing_only_events()) {
+     auto dispatcher = MakeRefPtr<AsyncEventDispatcher>(
+@@ -7634,6 +7663,37 @@ bool HTMLMediaElement::IsBeingDestroyed() {
    return isBeingDestroyed;
  }
  
++/* static */
++void HTMLMediaElement::NotePlayKey() { sLastPlayKey = TimeStamp::Now(); }
++
++bool HTMLMediaElement::IsUnseen() const {
++  if (OwnerDoc()->Hidden()) {
++    return true;
++  }
++  BrowsingContext* bc = OwnerDoc()->GetBrowsingContext();
++  return bc && !bc->GetIsActiveBrowserWindow();
++}
++
 +bool HTMLMediaElement::ShouldSuspendUnseenVideo() const {
 +  // Without metadata it is not known yet whether there is sound.
 +  if (!mDecoder || mSrcStream || !HasVideo()) {
 +    return false;
 +  }
-+  const bool always = StaticPrefs::media_suspend_unseen_video_enabled();
-+  bool unseen = OwnerDoc()->Hidden();
-+  if (!unseen && always) {
-+    BrowsingContext* bc = OwnerDoc()->GetBrowsingContext();
-+    unseen = bc && !bc->GetIsActiveBrowserWindow();
-+  }
++  const bool always =
++      StaticPrefs::media_suspend_unseen_video_enabled() && !mPlayUnseen;
++  const bool unseen = always ? IsUnseen() : OwnerDoc()->Hidden();
 +  if (!unseen ||
 +      !(always || StaticPrefs::media_suspend_hidden_silent_video_enabled())) {
 +    return false;
@@ -70,7 +148,15 @@ index 185276bd43e7040fa46f0fef8edb722f78eec55e..3df74f036c681b5b58a12c552973c45b
  bool HTMLMediaElement::ShouldBeSuspendedByInactiveDocShell() const {
    BrowsingContext* bc = OwnerDoc()->GetBrowsingContext();
    return bc && !bc->IsActive() && bc->Top()->GetSuspendMediaWhenInactive();
-@@ -7648,7 +7680,8 @@ void HTMLMediaElement::NotifyOwnerDocumentActivityChanged() {
+@@ -7644,11 +7704,16 @@ void HTMLMediaElement::NotifyOwnerDocumentActivityChanged() {
+     NotifyDecoderActivityChanges();
+   }
+ 
++  if (mPlayUnseen && !IsUnseen()) {
++    mPlayUnseen = false;
++  }
++
+   // We would suspend media when the document is inactive, or its docshell has
    // been set to hidden and explicitly wants to suspend media. In those cases,
    // the media would be not visible and we don't want them to continue playing.
    bool shouldSuspend =
@@ -81,10 +167,10 @@ index 185276bd43e7040fa46f0fef8edb722f78eec55e..3df74f036c681b5b58a12c552973c45b
  
    // If the owning document has become inactive we should shutdown the CDM.
 diff --git a/dom/media/mediaelement/HTMLMediaElement.h b/dom/media/mediaelement/HTMLMediaElement.h
-index 25f039d83b22855e3d13c8fee242612f2f61430c..d83f0bc9bed8cc6893beaf31153f20a2aa544006 100644
+index 25f039d83b22855e3d13c8fee242612f2f61430c..9b53b68d04ffe09d134e4d56c7979c09b7b0f830 100644
 --- a/dom/media/mediaelement/HTMLMediaElement.h
 +++ b/dom/media/mediaelement/HTMLMediaElement.h
-@@ -2005,6 +2005,11 @@ class HTMLMediaElement : public nsGenericHTMLElement,
+@@ -2005,6 +2005,20 @@ class HTMLMediaElement : public nsGenericHTMLElement,
    // playing in that shell.
    bool ShouldBeSuspendedByInactiveDocShell() const;
  
@@ -92,6 +178,15 @@ index 25f039d83b22855e3d13c8fee242612f2f61430c..d83f0bc9bed8cc6893beaf31153f20a2
 +  // see or hear. With media.suspend-unseen-video.enabled also for a video with
 +  // sound, and while the window does not have the focus.
 +  bool ShouldSuspendUnseenVideo() const;
++  bool IsUnseen() const;
++
++ public:
++  // The play button of the home screen or of a headset was used in this
++  // process. What plays because of it goes on while it is not seen.
++  static void NotePlayKey();
++
++ private:
++  bool mPlayUnseen = false;
 +
    // For debugging bug 1407148.
    void AssertReadyStateIsNothing();

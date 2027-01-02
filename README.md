@@ -51,6 +51,7 @@ The version is the Firefox version plus a build number: `162.0.2.1` is the first
 - Cover with the number of open tabs, their icons and a new tab button
 - Works with the Sailfish keyboard, and rotates with the phone
 - Rests while you use another app or the screen is off; sound keeps playing
+- Uses the certificates you add to Sailfish OS
 - Runs in the Sailfish sandbox
 
 ## Good to know

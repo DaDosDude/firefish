@@ -70,3 +70,6 @@
 
 0012-pause-unseen-video.patch dom/media/mediaelement/*
 0012-pause-unseen-video.patch docshell/base/BrowsingContext.cpp
+0012-pause-unseen-video.patch dom/media/mediacontrol/*
+
+0013-certificates-of-the-phone.patch security/manager/ssl/*

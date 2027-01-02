@@ -21863,7 +21863,7 @@ index 0000000000000000000000000000000000000000..e4067f58325751f6d1a629c55640c4fc
 +};
 diff --git a/browser/components/customizableui/PhoneSettings.sys.mjs b/browser/components/customizableui/PhoneSettings.sys.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7013ecc23afbd722e6e1b768fcb0c07e5c77665b
+index 0000000000000000000000000000000000000000..c7e1ec9caa0733e2b86a3f73d5f68b3a5f1e0cc3
 --- /dev/null
 +++ b/browser/components/customizableui/PhoneSettings.sys.mjs
 @@ -0,0 +1,1472 @@
@@ -23174,7 +23174,7 @@ index 0000000000000000000000000000000000000000..7013ecc23afbd722e6e1b768fcb0c07e
 +        this.prefToggle(
 +          "Pause videos you don't see",
 +          "media.suspend-unseen-video.enabled",
-+          "In other tabs, and while you use another app. Videos without sound always pause then."
++          "In other tabs, while you use another app, and on the lock screen. Videos without sound always pause then."
 +        ),
 +        this.pane("More tab settings", "paneTabsBrowsing"),
 +      ],
@@ -24974,6 +24974,26 @@ index 7675fab2253d0e962b3a2d5b9e7e4028d8dcf8fc..c4e683a037ab5af54c6aec2a3de882e2
      ],
    },
    windowDensity: {
+diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
+index 3cbbc8b989619f96f9962f60760192813580ce7e..79adfbbe06074c63eb3385e9e1ae324d6100bfde 100644
+--- a/browser/components/preferences/config/privacy.mjs
++++ b/browser/components/preferences/config/privacy.mjs
+@@ -3310,12 +3310,13 @@ Preferences.addSetting({
+   id: "certEnableThirdPartyToggle",
+   pref: "security.enterprise_roots.enabled",
+   visible: () => {
+-    // Third-party certificate import is only implemented for Windows and Mac,
++    // Third-party certificate import is implemented for Windows, Mac and here,
+     // and we should not expose this as a user-configurable setting if there's
+     // an enterprise policy controlling it (either to enable _or_ disable it).
+     return (
+       (lazy.AppConstants.platform == "win" ||
+-        lazy.AppConstants.platform == "macosx") &&
++        lazy.AppConstants.platform == "macosx" ||
++        lazy.AppConstants.platform == "linux") &&
+       typeof Services.policies.getActivePolicies()?.Certificates
+         ?.ImportEnterpriseRoots == "undefined"
+     );
 diff --git a/browser/components/preferences/findInPage.js b/browser/components/preferences/findInPage.js
 index ccec0d52940e7437847ccd26196fd85fcbef7443..521377f71a20e8e16f127497a3e06ebd47086dfc 100644
 --- a/browser/components/preferences/findInPage.js
@@ -27758,7 +27778,7 @@ index 0000000000000000000000000000000000000000..0d19dca1f91599c06cca1687ce5e7dec
 +  }
 +}
 diff --git a/browser/themes/shared/preferences/preferences.css b/browser/themes/shared/preferences/preferences.css
-index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..08bb736c4ef641bf0ee75fd3f8d3ac01456e15b3 100644
+index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..89c7d4eb82bd720ee5387835a75951e9c402d5d1 100644
 --- a/browser/themes/shared/preferences/preferences.css
 +++ b/browser/themes/shared/preferences/preferences.css
 @@ -69,6 +69,10 @@
@@ -27827,6 +27847,32 @@ index 47ae0e36f3fdd7320caea0bfa9b0ec40e222a23e..08bb736c4ef641bf0ee75fd3f8d3ac01
  }
  
  .pane-container {
+@@ -1158,3 +1203,25 @@ setting-pane[onsearchpane] {
+     grid-template-columns: 1fr;
+   }
+ }
++
++/* Dialogs are never wider than a phone screen. */
++@media -moz-pref("browser.window.phone-layout") and (max-width: 480px) {
++  .dialogBox:not(.spotlightBox) {
++    min-width: 0 !important;
++    max-width: calc(100vw - 16px);
++    width: calc(100vw - 16px);
++  }
++
++  .dialogFrame {
++    min-width: 0 !important;
++    /* The frame has a margin of 10px on both sides. */
++    width: calc(100% - 20px) !important;
++  }
++
++  #defaultFontType,
++  #serif,
++  #sans-serif,
++  #monospace {
++    width: auto;
++  }
++}
 diff --git a/browser/themes/shared/sidebar/firefox.svg b/browser/themes/shared/sidebar/firefox.svg
 index fece69447f6eb874ca17c392096b7db1e0065b27..c44ac386807c055fa9227b5fcc977d3f9ef9fe7d 100644
 --- a/browser/themes/shared/sidebar/firefox.svg
@@ -27840,6 +27886,27 @@ index fece69447f6eb874ca17c392096b7db1e0065b27..c44ac386807c055fa9227b5fcc977d3f
 +<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="226 240 806 806" fill="context-fill" fill-opacity="context-fill-opacity">
 +  <path fill-rule="evenodd" d="M346 318C400 272 460 260 530 260C575 260 615 268 650 280C710 295 765 330 796 373C784 380 775 392 770 405L776 422C700 475 600 478 525 492C470 510 448 570 448 630C448 730 540 826 665 827C760 825 780 760 880 715C950 690 990 675 1010 632C1014 740 960 825 870 866C930 880 970 950 968 1025C930 975 870 950 770 948C700 948 680 962 625 961C480 958 390 890 340 825C280 765 245 690 245 610C245 480 320 400 400 350C430 330 415 312 346 318ZM665 330a33 33 0 1 0 0 66a33 33 0 1 0 0-66Z"/>
  </svg>
+diff --git a/browser/themes/shared/tabbrowser/content-area.css b/browser/themes/shared/tabbrowser/content-area.css
+index 2e84e99a5bb46b981cfbe8f23a5ed02c89aff023..9729dee870ca381628beb6de43f5a27097e67ac2 100644
+--- a/browser/themes/shared/tabbrowser/content-area.css
++++ b/browser/themes/shared/tabbrowser/content-area.css
+@@ -1459,3 +1459,16 @@ address-footer {
+ #window-modal-dialog > .dialogOverlay[topmost="true"] {
+   background-color: transparent;
+ }
++
++/* Dialogs are never wider than a phone screen. */
++@media -moz-pref("browser.window.phone-layout") and (max-width: 480px) {
++  .dialogBox:not(.spotlightBox) {
++    min-width: 0 !important;
++    max-width: calc(100vw - 16px);
++  }
++
++  .dialogFrame {
++    min-width: 0 !important;
++    max-width: 100%;
++  }
++}
 diff --git a/devtools/client/themes/images/aboutdebugging-firefox-logo.svg b/devtools/client/themes/images/aboutdebugging-firefox-logo.svg
 index fe4d116b16609b1862bc810ec500218316dcf04c..6982388a239dff5df9fdced4ddba477ff0e7d4df 100644
 --- a/devtools/client/themes/images/aboutdebugging-firefox-logo.svg
@@ -28217,3 +28284,57 @@ index 63e1df584bd7396b7dff6d230c1a2b9aad2c90d6..0f1377bf88f4f5e87dd0aec652b1c078
  }
  
  .moz-reader-content blockquote {
+diff --git a/toolkit/themes/shared/global-shared.css b/toolkit/themes/shared/global-shared.css
+index 29cbb2d69f9338c63dbb97ea86ce7c05a25a7b78..000734ecdee9edd66ff8ff1e10c05e28b84230f1 100644
+--- a/toolkit/themes/shared/global-shared.css
++++ b/toolkit/themes/shared/global-shared.css
+@@ -434,3 +434,49 @@ button.text-link .button-text {
+ #ContentSelectDropdown menuitem[indented] > .menu-text {
+   padding-inline-start: var(--space-xxlarge);
+ }
++
++/* Dialogs have a fixed minimum width, in em, that is wider than a phone screen.
++ * In a window of its own that puts the buttons out of reach. */
++@media -moz-pref("browser.window.phone-layout") {
++  :root[dialogroot],
++  :root:has(> dialog) {
++    min-width: 320px !important;
++
++    dialog,
++    dialog > *,
++    .contentPane,
++    description,
++    label,
++    checkbox,
++    radio,
++    menulist,
++    .checkbox-label,
++    .radio-label,
++    .checkbox-label-box {
++      min-width: 0 !important;
++    }
++
++    description,
++    label,
++    .checkbox-label,
++    .radio-label {
++      white-space: normal !important;
++    }
++
++    hbox {
++      flex-wrap: wrap;
++    }
++  }
++
++  :root[dialogroot] {
++    width: auto !important;
++
++    tabs {
++      overflow-x: auto;
++    }
++
++    tab {
++      flex-shrink: 0;
++    }
++  }
++}
